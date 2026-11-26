@@ -99,7 +99,21 @@ pub async fn create_venv() -> Result<String, String> {
     Ok(venv.to_string_lossy().to_string())
 }
 
+const ALLOWED_PACKAGES: &[&str] = &[
+    "demucs", "openai-whisper", "torch", "torchaudio", "torchvision",
+    "diffusers", "transformers", "accelerate", "safetensors", "sentencepiece",
+    "numpy", "scipy", "soundfile", "ffmpeg-python",
+];
+
 pub async fn install_package(package: &str) -> Result<String, String> {
+    let base = package.split(&['=', '>', '<', '!', '[', ';'][..]).next().unwrap_or(package).trim();
+    if !ALLOWED_PACKAGES.iter().any(|&p| p.eq_ignore_ascii_case(base)) {
+        return Err(format!(
+            "Package '{package}' is not in the allowlist. Allowed: {}",
+            ALLOWED_PACKAGES.join(", ")
+        ));
+    }
+
     let pip = venv_pip();
     if !pip.exists() {
         return Err("Virtual environment not found. Create it first.".into());

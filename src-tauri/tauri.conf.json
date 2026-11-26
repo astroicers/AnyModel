@@ -35,10 +35,14 @@
       "icons/128x128@2x.png",
       "icons/icon.ico"
     ],
+    "resources": [
+      "scripts/*"
+    ],
     "windows": {
       "nsis": {
         "installMode": "perMachine",
-        "languages": ["TradChinese", "SimpChinese", "English"]
+        "languages": ["TradChinese", "SimpChinese", "English"],
+        "displayLanguageSelector": true
       }
     }
   },
@@ -47,7 +51,10 @@
       "open": true
     },
     "dialog": {
-      "all": true
+      "open": true,
+      "save": true,
+      "message": true,
+      "ask": true
     }
   }
 }

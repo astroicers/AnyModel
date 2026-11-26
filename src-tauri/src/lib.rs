@@ -8,9 +8,35 @@ use gpu::GpuDevice;
 use models::{ModelEntry, ModelManifest};
 use python_env::PythonEnvStatus;
 use sidecar::SidecarManager;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{Emitter, State};
+
+fn validate_user_path(path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path);
+    let canonical = p.canonicalize().map_err(|_| format!("Path not found: {path}"))?;
+    if let Some(home) = dirs_next::home_dir() {
+        if canonical.starts_with(&home) {
+            return Ok(canonical);
+        }
+    }
+    for drive in &["C:\\", "D:\\", "E:\\", "F:\\"] {
+        let drive_path = Path::new(drive);
+        if canonical.starts_with(drive_path) {
+            let win_dir = Path::new("C:\\Windows");
+            let prog_dir = Path::new("C:\\Program Files");
+            let prog86_dir = Path::new("C:\\Program Files (x86)");
+            if canonical.starts_with(win_dir)
+                || canonical.starts_with(prog_dir)
+                || canonical.starts_with(prog86_dir)
+            {
+                return Err("Access to system directories is not allowed".into());
+            }
+            return Ok(canonical);
+        }
+    }
+    Err("Path is outside allowed directories".into())
+}
 
 struct AppState {
     sidecar: Mutex<SidecarManager>,
@@ -28,13 +54,13 @@ fn get_app_version() -> String {
 }
 
 #[tauri::command]
-fn scan_models(state: State<AppState>) -> ModelManifest {
-    let dir = state.models_dir.lock().unwrap();
+fn scan_models(state: State<AppState>) -> Result<ModelManifest, String> {
+    let dir = state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))?;
     let entries = models::scan_models_dir(&dir);
-    ModelManifest {
+    Ok(ModelManifest {
         models_dir: dir.to_string_lossy().to_string(),
         models: entries,
-    }
+    })
 }
 
 #[tauri::command]
@@ -43,16 +69,13 @@ fn set_models_dir(state: State<AppState>, path: String) -> Result<(), String> {
     if !p.exists() {
         std::fs::create_dir_all(&p).map_err(|e| format!("Cannot create directory: {e}"))?;
     }
-    *state.models_dir.lock().unwrap() = p;
+    *state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))? = p;
     Ok(())
 }
 
 #[tauri::command]
 fn add_model(state: State<AppState>, path: String) -> Result<ModelEntry, String> {
-    let model_path = PathBuf::from(&path);
-    if !model_path.exists() {
-        return Err("File not found".into());
-    }
+    let model_path = validate_user_path(&path)?;
 
     let ext = model_path
         .extension()
@@ -80,7 +103,7 @@ fn add_model(state: State<AppState>, path: String) -> Result<ModelEntry, String>
         .map(|m| m.len())
         .unwrap_or(0);
 
-    let models_dir = state.models_dir.lock().unwrap();
+    let models_dir = state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))?;
     let dest = models_dir.join(&filename);
     if !dest.exists() && model_path != dest {
         #[cfg(target_os = "windows")]
@@ -118,12 +141,12 @@ async fn start_engine(
     port: u16,
 ) -> Result<String, String> {
     {
-        let mut mgr = state.sidecar.lock().unwrap();
+        let mut mgr = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?;
         *mgr = SidecarManager::new(port);
     }
 
     let model = PathBuf::from(&model_path);
-    let mut mgr = state.sidecar.lock().unwrap();
+    let mut mgr = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?;
     tokio::task::block_in_place(|| {
         tokio::runtime::Handle::current().block_on(mgr.start_llama_server(model, gpu_layers))
     })?;
@@ -134,7 +157,7 @@ async fn start_engine(
 
 #[tauri::command]
 async fn stop_engine(state: State<'_, AppState>) -> Result<(), String> {
-    let mut mgr = state.sidecar.lock().unwrap();
+    let mut mgr = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?;
     if !mgr.is_running() {
         return Err("Engine is not running".into());
     }
@@ -145,12 +168,12 @@ async fn stop_engine(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn engine_status(state: State<AppState>) -> serde_json::Value {
-    let mgr = state.sidecar.lock().unwrap();
-    serde_json::json!({
+fn engine_status(state: State<AppState>) -> Result<serde_json::Value, String> {
+    let mgr = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?;
+    Ok(serde_json::json!({
         "running": mgr.is_running(),
         "api_base": mgr.api_base(),
-    })
+    }))
 }
 
 // --- Python environment ---
@@ -179,7 +202,8 @@ async fn run_demucs(
     output_dir: String,
     stems: Vec<String>,
 ) -> Result<serde_json::Value, String> {
-    let result = pipeline::run_demucs(&input_file, &output_dir, &stems, |prog| {
+    let input = validate_user_path(&input_file)?;
+    let result = pipeline::run_demucs(input.to_str().unwrap_or(""), &output_dir, &stems, |prog| {
         let _ = app.emit("pipeline-progress", &prog);
     })
     .await?;
@@ -192,7 +216,8 @@ async fn run_transcribe(
     audio_file: String,
     model_size: String,
 ) -> Result<serde_json::Value, String> {
-    let result = pipeline::run_transcribe(&audio_file, &model_size, |prog| {
+    let input = validate_user_path(&audio_file)?;
+    let result = pipeline::run_transcribe(input.to_str().unwrap_or(""), &model_size, |prog| {
         let _ = app.emit("pipeline-progress", &prog);
     })
     .await?;
@@ -210,6 +235,15 @@ async fn run_wan_generate(
     num_frames: u32,
     negative_prompt: String,
 ) -> Result<serde_json::Value, String> {
+    if width == 0 || width > 1920 || height == 0 || height > 1920 {
+        return Err("Resolution must be between 1 and 1920".into());
+    }
+    if steps == 0 || steps > 150 {
+        return Err("Steps must be between 1 and 150".into());
+    }
+    if num_frames < 4 || num_frames > 120 {
+        return Err("Frame count must be between 4 and 120".into());
+    }
     let result = pipeline::run_wan_generate(
         &prompt,
         &output_path,
