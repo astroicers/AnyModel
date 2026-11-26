@@ -1,4 +1,5 @@
 mod gpu;
+mod huggingface;
 mod models;
 mod pipeline;
 mod python_env;
@@ -261,6 +262,39 @@ async fn run_wan_generate(
 }
 
 
+// --- HuggingFace ---
+
+#[tauri::command]
+async fn search_hf_models(query: String) -> Result<serde_json::Value, String> {
+    let results = huggingface::search_gguf_models(&query).await?;
+    serde_json::to_value(results).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn download_hf_model(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    url: String,
+    filename: String,
+) -> Result<String, String> {
+    let models_dir = {
+        state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))?.clone()
+    };
+
+    let app_handle = app.clone();
+    let fname_for_event = filename.clone();
+    let dest = huggingface::download_gguf(&url, &models_dir, &filename, move |downloaded, total| {
+        let _ = app_handle.emit("download-progress", serde_json::json!({
+            "filename": fname_for_event,
+            "downloaded": downloaded,
+            "total": total,
+        }));
+    })
+    .await?;
+
+    Ok(dest.to_string_lossy().to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let models_dir = models::default_models_dir();
@@ -288,6 +322,8 @@ pub fn run() {
             run_demucs,
             run_transcribe,
             run_wan_generate,
+            search_hf_models,
+            download_hf_model,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

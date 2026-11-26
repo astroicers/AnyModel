@@ -1,15 +1,28 @@
 <script lang="ts">
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
   import { engineStatus } from "../stores/engine";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { listen } from "@tauri-apps/api/event";
   import * as api from "../api";
   import Icon from "./Icon.svelte";
   import type { ModelInfo } from "../types/model";
 
   let searchQuery = $state("");
-  let showAddDialog = $state(false);
+  let activeTab = $state<"installed" | "huggingface" | "local">("installed");
+  let gpuInfo = $state<{ name: string; vram_mb: number }[]>([]);
+
+  // Local add
   let localPath = $state("");
   let addError = $state("");
-  let gpuInfo = $state<{ name: string; vram_mb: number }[]>([]);
+
+  // HuggingFace search
+  let hfQuery = $state("");
+  let hfResults = $state<api.HfSearchResult[]>([]);
+  let hfSearching = $state(false);
+  let hfError = $state("");
+
+  // Download tracking
+  let downloading = $state<Record<string, { downloaded: number; total: number }>>({});
 
   const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
 
@@ -32,6 +45,10 @@
           parameters: "—",
           downloaded: true,
         })));
+      });
+
+      listen<{ filename: string; downloaded: number; total: number }>("download-progress", (e) => {
+        downloading = { ...downloading, [e.payload.filename]: { downloaded: e.payload.downloaded, total: e.payload.total } };
       });
     }
   });
@@ -64,12 +81,7 @@
         console.error("Failed to start engine:", e);
       }
     }
-    engineStatus.set({
-      running: true,
-      model: model.name,
-      port: 7860,
-      gpuLayers: -1,
-    });
+    engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: -1 });
   }
 
   async function stopEngine() {
@@ -77,6 +89,17 @@
       try { await api.stopEngine(); } catch {}
     }
     engineStatus.set({ running: false, port: 7860, gpuLayers: -1 });
+  }
+
+  async function pickLocalFile() {
+    if (!isTauri) return;
+    const selected = await open({
+      title: "選擇 GGUF 模型檔案",
+      filters: [{ name: "GGUF Models", extensions: ["gguf", "safetensors"] }],
+    });
+    if (selected) {
+      localPath = selected as string;
+    }
   }
 
   async function addLocalModel() {
@@ -94,7 +117,7 @@
           downloaded: true,
         }]);
         localPath = "";
-        showAddDialog = false;
+        activeTab = "installed";
         return;
       } catch (e) {
         addError = String(e);
@@ -117,7 +140,55 @@
     };
     models.update((m) => [...m, newModel]);
     localPath = "";
-    showAddDialog = false;
+    activeTab = "installed";
+  }
+
+  async function searchHuggingFace() {
+    if (!hfQuery.trim()) return;
+    hfSearching = true;
+    hfError = "";
+    hfResults = [];
+    try {
+      hfResults = await api.searchHfModels(hfQuery);
+      if (hfResults.length === 0) {
+        hfError = "找不到相關的 GGUF 模型";
+      }
+    } catch (e) {
+      hfError = String(e);
+    }
+    hfSearching = false;
+  }
+
+  async function downloadFromHf(file: api.HfGgufFile) {
+    downloading = { ...downloading, [file.filename]: { downloaded: 0, total: file.size } };
+    try {
+      const destPath = await api.downloadHfModel(file.download_url, file.filename);
+      delete downloading[file.filename];
+      downloading = { ...downloading };
+
+      models.update((m) => [...m, {
+        id: crypto.randomUUID(),
+        name: file.filename.replace(/\.gguf$/, ""),
+        filename: file.filename,
+        size: file.size,
+        quantization: inferQuantization(file.filename),
+        format: "gguf",
+        family: inferFamily(file.filename),
+        parameters: "—",
+        downloaded: true,
+        path: destPath,
+      }]);
+    } catch (e) {
+      delete downloading[file.filename];
+      downloading = { ...downloading };
+      console.error("Download failed:", e);
+    }
+  }
+
+  function downloadPercent(filename: string): number {
+    const d = downloading[filename];
+    if (!d || d.total === 0) return 0;
+    return Math.round((d.downloaded / d.total) * 100);
   }
 </script>
 
@@ -132,98 +203,162 @@
         </span>
       {/if}
     </div>
-    <div class="header-actions">
-      <div class="search-box">
+  </header>
+
+  <div class="tabs">
+    <button class="tab" class:active={activeTab === "installed"} onclick={() => (activeTab = "installed")}>
+      已安裝
+    </button>
+    <button class="tab" class:active={activeTab === "huggingface"} onclick={() => (activeTab = "huggingface")}>
+      HuggingFace 下載
+    </button>
+    <button class="tab" class:active={activeTab === "local"} onclick={() => (activeTab = "local")}>
+      匯入本地模型
+    </button>
+  </div>
+
+  <div class="tab-content">
+    {#if activeTab === "installed"}
+      <div class="search-bar">
         <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="11" cy="11" r="8" /><path d="M21 21L16.65 16.65" />
         </svg>
-        <input
-          type="text"
-          bind:value={searchQuery}
-          placeholder="搜尋模型..."
-          class="search-input"
-        />
+        <input type="text" bind:value={searchQuery} placeholder="搜尋已安裝模型..." class="search-input" />
       </div>
-      <button class="btn-primary" onclick={() => (showAddDialog = true)}>
-        + 新增模型
-      </button>
-    </div>
-  </header>
 
-  {#if $models.length === 0}
-    <div class="empty-state">
-      <div class="empty-icon"><Icon name="package" size={48} /></div>
-      <h3>尚無模型</h3>
-      <p>新增本地 GGUF 模型檔案，或從 HuggingFace 下載</p>
-      <button class="btn-primary" onclick={() => (showAddDialog = true)}>
-        新增第一個模型
-      </button>
-    </div>
-  {:else}
-    <div class="model-grid">
-      {#each filteredModels as model}
-        <div
-          class="model-card"
-          class:active={$activeModelId === model.id}
-          class:disabled={!model.downloaded}
-          onclick={() => selectModel(model)}
-          role="button"
-          tabindex="0"
-          onkeydown={(e) => { if (e.key === 'Enter') selectModel(model); }}
-        >
-          <div class="model-card-header">
-            <span class="model-family">{model.family}</span>
-            <span class="model-quant">{model.quantization}</span>
-          </div>
-          <h3 class="model-name">{model.name}</h3>
-          <div class="model-meta">
-            <span>{model.parameters} params</span>
-            <span>{formatBytes(model.size)}</span>
-            <span class="model-format">{model.format.toUpperCase()}</span>
-          </div>
-          <div class="model-actions">
-            {#if $activeModelId === model.id && $engineStatus.running}
-              <button class="btn-sm btn-danger" onclick={(e) => { e.stopPropagation(); stopEngine(); }}>
-                停止引擎
-              </button>
-            {:else if model.downloaded}
-              <button class="btn-sm btn-accent" onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
-                啟動
-              </button>
-            {:else}
-              <button class="btn-sm btn-outline" onclick={(e) => e.stopPropagation()}>
-                下載
-              </button>
-            {/if}
+      {#if $models.length === 0}
+        <div class="empty-state">
+          <div class="empty-icon"><Icon name="package" size={48} /></div>
+          <h3>尚無模型</h3>
+          <p>從 HuggingFace 下載或匯入本地 GGUF 模型</p>
+          <div class="empty-actions">
+            <button class="btn-primary" onclick={() => (activeTab = "huggingface")}>搜尋 HuggingFace</button>
+            <button class="btn-outline" onclick={() => (activeTab = "local")}>匯入本地檔案</button>
           </div>
         </div>
-      {/each}
-    </div>
-  {/if}
+      {:else}
+        <div class="model-grid">
+          {#each filteredModels as model}
+            <div
+              class="model-card"
+              class:active={$activeModelId === model.id}
+              class:disabled={!model.downloaded}
+              onclick={() => selectModel(model)}
+              role="button"
+              tabindex="0"
+              onkeydown={(e) => { if (e.key === 'Enter') selectModel(model); }}
+            >
+              <div class="model-card-header">
+                <span class="model-family">{model.family}</span>
+                <span class="model-quant">{model.quantization}</span>
+              </div>
+              <h3 class="model-name">{model.name}</h3>
+              <div class="model-meta">
+                <span>{model.parameters} params</span>
+                <span>{formatBytes(model.size)}</span>
+                <span class="model-format">{model.format.toUpperCase()}</span>
+              </div>
+              <div class="model-actions">
+                {#if $activeModelId === model.id && $engineStatus.running}
+                  <button class="btn-sm btn-danger" onclick={(e) => { e.stopPropagation(); stopEngine(); }}>
+                    停止引擎
+                  </button>
+                {:else if model.downloaded}
+                  <button class="btn-sm btn-accent" onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
+                    啟動
+                  </button>
+                {/if}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
 
-  {#if showAddDialog}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <div class="dialog-overlay" onclick={() => (showAddDialog = false)} onkeydown={() => {}}>
-      <!-- svelte-ignore a11y_no_static_element_interactions -->
-      <div class="dialog" onclick={(e) => e.stopPropagation()} onkeydown={() => {}}>
-        <h3>新增本地模型</h3>
-        <p class="dialog-desc">指定本機 GGUF 模型檔案的完整路徑</p>
+    {:else if activeTab === "huggingface"}
+      <div class="hf-search-bar">
         <input
           type="text"
-          bind:value={localPath}
-          placeholder="C:\models\llama-3.2-3b-q4_k_m.gguf"
-          class="dialog-input"
+          bind:value={hfQuery}
+          placeholder="搜尋模型名稱，例如 llama、qwen、gemma..."
+          class="hf-search-input"
+          onkeydown={(e) => { if (e.key === 'Enter') searchHuggingFace(); }}
         />
-        {#if addError}
-          <p class="error-text">{addError}</p>
-        {/if}
-        <div class="dialog-actions">
-          <button class="btn-outline" onclick={() => { showAddDialog = false; addError = ""; }}>取消</button>
-          <button class="btn-primary" onclick={addLocalModel} disabled={!localPath.trim()}>確認新增</button>
+        <button class="btn-primary" onclick={searchHuggingFace} disabled={hfSearching || !hfQuery.trim()}>
+          {hfSearching ? "搜尋中..." : "搜尋"}
+        </button>
+      </div>
+
+      {#if hfError}
+        <p class="error-text">{hfError}</p>
+      {/if}
+
+      {#if hfResults.length > 0}
+        <div class="hf-results">
+          {#each hfResults as result}
+            <div class="hf-repo-card">
+              <div class="hf-repo-header">
+                <h3 class="hf-repo-name">{result.repo_id}</h3>
+                <div class="hf-repo-stats">
+                  <span title="下載次數">↓ {result.downloads.toLocaleString()}</span>
+                  <span title="喜歡數">♥ {result.likes.toLocaleString()}</span>
+                </div>
+              </div>
+              <div class="hf-files">
+                {#each result.files as file}
+                  <div class="hf-file-row">
+                    <span class="hf-filename">{file.filename}</span>
+                    <span class="hf-filesize">{formatBytes(file.size)}</span>
+                    {#if downloading[file.filename]}
+                      <div class="download-progress">
+                        <div class="progress-bar">
+                          <div class="progress-fill" style="width: {downloadPercent(file.filename)}%"></div>
+                        </div>
+                        <span class="progress-text">{downloadPercent(file.filename)}%</span>
+                      </div>
+                    {:else}
+                      <button class="btn-sm btn-accent" onclick={() => downloadFromHf(file)}>
+                        下載
+                      </button>
+                    {/if}
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {:else if !hfSearching && hfQuery}
+        <div class="empty-state">
+          <p>輸入關鍵字搜尋 HuggingFace 上的 GGUF 模型</p>
+        </div>
+      {/if}
+
+    {:else if activeTab === "local"}
+      <div class="local-import">
+        <div class="import-card">
+          <h3>匯入本地模型</h3>
+          <p class="import-desc">選擇本機的 GGUF 或 safetensors 模型檔案</p>
+
+          <div class="file-picker">
+            <input
+              type="text"
+              bind:value={localPath}
+              placeholder="模型檔案路徑..."
+              class="file-input"
+            />
+            <button class="btn-browse" onclick={pickLocalFile}>瀏覽</button>
+          </div>
+
+          {#if addError}
+            <p class="error-text">{addError}</p>
+          {/if}
+
+          <button class="btn-primary import-btn" onclick={addLocalModel} disabled={!localPath.trim()}>
+            確認匯入
+          </button>
         </div>
       </div>
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -241,7 +376,6 @@
     padding: 20px 24px;
     border-bottom: 1px solid var(--border-subtle);
     gap: 16px;
-    flex-wrap: wrap;
   }
 
   .header-left {
@@ -273,22 +407,46 @@
     max-width: 300px;
   }
 
-  .error-text {
-    font-size: 13px;
-    color: #ef4444;
-  }
-
-  .header-actions {
+  /* Tabs */
+  .tabs {
     display: flex;
-    gap: 10px;
-    align-items: center;
+    padding: 0 24px;
+    border-bottom: 1px solid var(--border-subtle);
+    gap: 0;
   }
 
-  .search-box {
+  .tab {
+    padding: 12px 20px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    border-bottom: 2px solid transparent;
+    transition: all var(--transition);
+  }
+
+  .tab:hover {
+    color: var(--fg);
+  }
+
+  .tab.active {
+    color: var(--accent);
+    border-bottom-color: var(--accent);
+  }
+
+  .tab-content {
+    flex: 1;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Search bar */
+  .search-bar {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
+    margin: 16px 24px 0;
+    padding: 8px 14px;
     background: var(--bg-surface);
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -305,7 +463,7 @@
     outline: none;
     font-size: 13px;
     color: var(--fg);
-    width: 180px;
+    width: 100%;
     font-family: inherit;
   }
 
@@ -313,37 +471,10 @@
     color: var(--fg-tertiary);
   }
 
-  .empty-state {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    text-align: center;
-    padding: 40px;
-  }
-
-  .empty-icon {
-    color: var(--accent);
-    opacity: 0.6;
-  }
-
-  .empty-state h3 {
-    font-size: 18px;
-    font-weight: 600;
-  }
-
-  .empty-state p {
-    font-size: 14px;
-    color: var(--fg-secondary);
-    max-width: 360px;
-  }
-
+  /* Model grid */
   .model-grid {
     flex: 1;
-    overflow-y: auto;
-    padding: 20px 24px;
+    padding: 16px 24px;
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     gap: 12px;
@@ -425,6 +556,250 @@
     gap: 8px;
   }
 
+  /* HuggingFace search */
+  .hf-search-bar {
+    display: flex;
+    gap: 10px;
+    padding: 16px 24px;
+  }
+
+  .hf-search-input {
+    flex: 1;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--fg);
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+  }
+
+  .hf-search-input:focus {
+    border-color: var(--accent);
+  }
+
+  .hf-search-input::placeholder {
+    color: var(--fg-tertiary);
+  }
+
+  .hf-results {
+    padding: 0 24px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .hf-repo-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+
+  .hf-repo-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .hf-repo-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .hf-repo-stats {
+    display: flex;
+    gap: 12px;
+    font-size: 12px;
+    color: var(--fg-tertiary);
+  }
+
+  .hf-files {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .hf-file-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .hf-file-row:last-child {
+    border-bottom: none;
+  }
+
+  .hf-filename {
+    flex: 1;
+    font-size: 13px;
+    font-family: "JetBrains Mono", monospace;
+    color: var(--fg-secondary);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .hf-filesize {
+    font-size: 12px;
+    color: var(--fg-tertiary);
+    white-space: nowrap;
+  }
+
+  .download-progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 120px;
+  }
+
+  .progress-bar {
+    flex: 1;
+    height: 6px;
+    background: var(--bg-surface-hover);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--accent);
+    border-radius: 3px;
+    transition: width 0.3s;
+  }
+
+  .progress-text {
+    font-size: 11px;
+    color: var(--fg-tertiary);
+    white-space: nowrap;
+    min-width: 32px;
+    text-align: right;
+  }
+
+  /* Local import */
+  .local-import {
+    flex: 1;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 40px 24px;
+  }
+
+  .import-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    padding: 32px;
+    width: 500px;
+    max-width: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+
+  .import-card h3 {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .import-desc {
+    font-size: 13px;
+    color: var(--fg-secondary);
+  }
+
+  .file-picker {
+    display: flex;
+    gap: 8px;
+  }
+
+  .file-input {
+    flex: 1;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 13px;
+    font-family: "JetBrains Mono", monospace;
+    outline: none;
+  }
+
+  .file-input:focus {
+    border-color: var(--accent);
+  }
+
+  .file-input::placeholder {
+    color: var(--fg-tertiary);
+  }
+
+  .btn-browse {
+    padding: 10px 18px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--fg-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: all var(--transition);
+  }
+
+  .btn-browse:hover {
+    background: var(--bg-surface-hover);
+    color: var(--fg);
+  }
+
+  .import-btn {
+    align-self: flex-end;
+  }
+
+  /* Empty state */
+  .empty-state {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    text-align: center;
+    padding: 40px;
+  }
+
+  .empty-icon {
+    color: var(--accent);
+    opacity: 0.6;
+  }
+
+  .empty-state h3 {
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  .empty-state p {
+    font-size: 14px;
+    color: var(--fg-secondary);
+    max-width: 360px;
+  }
+
+  .empty-actions {
+    display: flex;
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .error-text {
+    font-size: 13px;
+    color: #ef4444;
+    padding: 0 24px;
+  }
+
+  /* Buttons */
   .btn-primary {
     padding: 8px 16px;
     background: var(--accent);
@@ -471,70 +846,16 @@
   }
 
   .btn-outline {
+    padding: 8px 16px;
     border: 1px solid var(--border);
     color: var(--fg-secondary);
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    transition: all var(--transition);
   }
 
   .btn-outline:hover {
     background: var(--bg-surface-hover);
-  }
-
-  .dialog-overlay {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.4);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 100;
-  }
-
-  .dialog {
-    background: var(--bg-surface);
-    border-radius: var(--radius);
-    padding: 24px;
-    width: 440px;
-    max-width: 90vw;
-    box-shadow: var(--shadow-md);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .dialog h3 {
-    font-size: 16px;
-    font-weight: 600;
-  }
-
-  .dialog-desc {
-    font-size: 13px;
-    color: var(--fg-secondary);
-  }
-
-  .dialog-input {
-    padding: 10px 14px;
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
-    background: var(--bg);
-    color: var(--fg);
-    font-size: 13px;
-    font-family: "JetBrains Mono", monospace;
-    outline: none;
-    transition: border-color var(--transition);
-  }
-
-  .dialog-input:focus {
-    border-color: var(--accent);
-  }
-
-  .dialog-input::placeholder {
-    color: var(--fg-tertiary);
-  }
-
-  .dialog-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 4px;
   }
 </style>

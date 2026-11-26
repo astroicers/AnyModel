@@ -58,6 +58,30 @@ export async function installPythonPackage(pkg: string) {
   return invoke<string>("install_python_package", { package: pkg });
 }
 
+// --- HuggingFace ---
+
+export interface HfGgufFile {
+  filename: string;
+  size: number;
+  download_url: string;
+}
+
+export interface HfSearchResult {
+  repo_id: string;
+  author: string;
+  downloads: number;
+  likes: number;
+  files: HfGgufFile[];
+}
+
+export async function searchHfModels(query: string) {
+  return invoke<HfSearchResult[]>("search_hf_models", { query });
+}
+
+export async function downloadHfModel(url: string, filename: string) {
+  return invoke<string>("download_hf_model", { url, filename });
+}
+
 // --- Pipelines ---
 
 export async function runDemucs(inputFile: string, outputDir: string, stems: string[]) {
