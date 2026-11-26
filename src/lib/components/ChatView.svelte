@@ -1,5 +1,6 @@
 <script lang="ts">
   import { engineStatus, isEngineRunning } from "../stores/engine";
+  import Icon from "./Icon.svelte";
 
   let inputValue = $state("");
   let messages = $state<{ role: "user" | "assistant"; content: string }[]>([]);
@@ -106,7 +107,7 @@
   <div class="chat-messages">
     {#if messages.length === 0}
       <div class="empty-state">
-        <div class="empty-icon">🤖</div>
+        <div class="empty-icon"><Icon name="robot" size={48} /></div>
         <h2>歡迎使用 LocModel OSS</h2>
         <p>選擇一個本地模型開始對話，你的資料永遠不會離開這台電腦。</p>
         <div class="feature-chips">
@@ -185,8 +186,9 @@
   }
 
   .empty-icon {
-    font-size: 48px;
     margin-bottom: 8px;
+    color: var(--accent);
+    opacity: 0.7;
   }
 
   .empty-state h2 {

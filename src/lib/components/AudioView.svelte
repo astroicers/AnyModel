@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from "./Icon.svelte";
+
   let activeTab = $state<"separate" | "transcribe">("separate");
   let inputFile = $state("");
   let processing = $state(false);
@@ -98,7 +100,7 @@
 
       <div class="result-panel">
         <div class="result-empty">
-          <div class="result-icon">🎵</div>
+          <div class="result-icon"><Icon name="waveform" size={48} /></div>
           <p>選擇音訊檔案並開始分離</p>
           <span class="hint">支援 MP3、WAV、FLAC、OGG 格式</span>
         </div>
@@ -138,7 +140,7 @@
 
       <div class="result-panel">
         <div class="result-empty">
-          <div class="result-icon">📝</div>
+          <div class="result-icon"><Icon name="mic" size={48} /></div>
           <p>辨識結果將顯示在這裡</p>
           <span class="hint">支援中文和英文語音</span>
         </div>
@@ -345,7 +347,8 @@
   }
 
   .result-icon {
-    font-size: 48px;
+    color: var(--accent);
+    opacity: 0.6;
   }
 
   .result-empty p {

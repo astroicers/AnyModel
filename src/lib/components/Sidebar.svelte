@@ -2,13 +2,14 @@
   import { activeView, type ViewId } from "../stores/navigation";
   import { engineStatus, isEngineRunning } from "../stores/engine";
   import { activeModel } from "../stores/models";
+  import Icon, { type IconName } from "./Icon.svelte";
 
-  const navItems: { id: ViewId; label: string; icon: string }[] = [
-    { id: "chat", label: "對話", icon: "💬" },
-    { id: "models", label: "模型", icon: "🧠" },
-    { id: "video", label: "影片", icon: "🎬" },
-    { id: "audio", label: "音訊", icon: "🎵" },
-    { id: "settings", label: "設定", icon: "⚙️" },
+  const navItems: { id: ViewId; label: string; icon: IconName }[] = [
+    { id: "chat", label: "對話", icon: "chat" },
+    { id: "models", label: "模型", icon: "brain" },
+    { id: "video", label: "影片", icon: "video" },
+    { id: "audio", label: "音訊", icon: "music" },
+    { id: "settings", label: "設定", icon: "settings" },
   ];
 
   function navigate(id: ViewId) {
@@ -29,7 +30,7 @@
         class:active={$activeView === item.id}
         onclick={() => navigate(item.id)}
       >
-        <span class="nav-icon">{item.icon}</span>
+        <span class="nav-icon"><Icon name={item.icon} size={18} /></span>
         <span class="nav-label">{item.label}</span>
       </button>
     {/each}
@@ -112,9 +113,10 @@
   }
 
   .nav-icon {
-    font-size: 16px;
     width: 20px;
-    text-align: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .nav-label {

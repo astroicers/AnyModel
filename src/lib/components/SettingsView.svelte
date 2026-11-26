@@ -405,10 +405,14 @@
   }
 
   .about-privacy li::before {
-    content: "✓";
+    content: "";
     position: absolute;
-    left: 0;
-    color: var(--accent);
-    font-weight: 600;
+    left: 2px;
+    top: 4px;
+    width: 8px;
+    height: 5px;
+    border-left: 2px solid var(--accent);
+    border-bottom: 2px solid var(--accent);
+    transform: rotate(-45deg);
   }
 </style>

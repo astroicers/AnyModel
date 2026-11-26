@@ -1,5 +1,6 @@
 <script lang="ts">
   import { isEngineRunning } from "../stores/engine";
+  import Icon from "./Icon.svelte";
 
   let prompt = $state("");
   let negativePrompt = $state("");
@@ -98,13 +99,13 @@
     <div class="video-preview">
       {#if !$isEngineRunning}
         <div class="preview-empty">
-          <div class="preview-icon">🎬</div>
+          <div class="preview-icon"><Icon name="video" size={48} /></div>
           <p>影片生成需要先啟動 Wan 模型 pipeline</p>
           <span class="hint">到「模型」頁面下載並配置 Wan model</span>
         </div>
       {:else}
         <div class="preview-empty">
-          <div class="preview-icon">🖼️</div>
+          <div class="preview-icon"><Icon name="image" size={48} /></div>
           <p>輸入提示詞開始生成</p>
         </div>
       {/if}
@@ -277,7 +278,8 @@
   }
 
   .preview-icon {
-    font-size: 48px;
+    color: var(--accent);
+    opacity: 0.6;
   }
 
   .preview-empty p {

@@ -2,6 +2,7 @@
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
   import { engineStatus } from "../stores/engine";
   import * as api from "../api";
+  import Icon from "./Icon.svelte";
   import type { ModelInfo } from "../types/model";
 
   let searchQuery = $state("");
@@ -127,7 +128,7 @@
       <span class="model-count">{$downloadedModels.length} 個已下載</span>
       {#if gpuInfo.length > 0 && gpuInfo[0].name !== "No GPU detected"}
         <span class="gpu-badge" title={gpuInfo[0].name}>
-          🖥️ {gpuInfo[0].name} ({gpuInfo[0].vram_mb} MB)
+          <Icon name="gpu" size={14} /> {gpuInfo[0].name} ({gpuInfo[0].vram_mb} MB)
         </span>
       {/if}
     </div>
@@ -151,7 +152,7 @@
 
   {#if $models.length === 0}
     <div class="empty-state">
-      <div class="empty-icon">📦</div>
+      <div class="empty-icon"><Icon name="package" size={48} /></div>
       <h3>尚無模型</h3>
       <p>新增本地 GGUF 模型檔案，或從 HuggingFace 下載</p>
       <button class="btn-primary" onclick={() => (showAddDialog = true)}>
@@ -324,7 +325,8 @@
   }
 
   .empty-icon {
-    font-size: 48px;
+    color: var(--accent);
+    opacity: 0.6;
   }
 
   .empty-state h3 {
