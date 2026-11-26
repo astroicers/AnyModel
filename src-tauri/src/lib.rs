@@ -1,13 +1,16 @@
 mod gpu;
 mod models;
+mod pipeline;
+mod python_env;
 mod sidecar;
 
 use gpu::GpuDevice;
 use models::{ModelEntry, ModelManifest};
+use python_env::PythonEnvStatus;
 use sidecar::SidecarManager;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Emitter, State};
 
 struct AppState {
     sidecar: Mutex<SidecarManager>,
@@ -77,11 +80,9 @@ fn add_model(state: State<AppState>, path: String) -> Result<ModelEntry, String>
         .map(|m| m.len())
         .unwrap_or(0);
 
-    // Copy or symlink to models dir
     let models_dir = state.models_dir.lock().unwrap();
     let dest = models_dir.join(&filename);
     if !dest.exists() && model_path != dest {
-        // Create symlink instead of copying (saves disk space)
         #[cfg(target_os = "windows")]
         {
             let _ = std::os::windows::fs::symlink_file(&model_path, &dest);
@@ -93,10 +94,13 @@ fn add_model(state: State<AppState>, path: String) -> Result<ModelEntry, String>
     }
 
     Ok(ModelEntry {
-        id: format!("{:016x}", std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos()),
+        id: format!(
+            "{:016x}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ),
         name,
         filename,
         size,
@@ -120,11 +124,8 @@ async fn start_engine(
 
     let model = PathBuf::from(&model_path);
     let mut mgr = state.sidecar.lock().unwrap();
-    // Use block_on workaround since Mutex guard isn't Send
     tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(
-            mgr.start_llama_server(model, gpu_layers)
-        )
+        tokio::runtime::Handle::current().block_on(mgr.start_llama_server(model, gpu_layers))
     })?;
 
     let base = mgr.api_base();
@@ -138,9 +139,7 @@ async fn stop_engine(state: State<'_, AppState>) -> Result<(), String> {
         return Err("Engine is not running".into());
     }
     tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(
-            mgr.stop_llama_server()
-        )
+        tokio::runtime::Handle::current().block_on(mgr.stop_llama_server())
     })?;
     Ok(())
 }
@@ -154,6 +153,80 @@ fn engine_status(state: State<AppState>) -> serde_json::Value {
     })
 }
 
+// --- Python environment ---
+
+#[tauri::command]
+async fn check_python_env() -> Result<PythonEnvStatus, String> {
+    Ok(python_env::check_env().await)
+}
+
+#[tauri::command]
+async fn setup_python_env() -> Result<String, String> {
+    python_env::create_venv().await
+}
+
+#[tauri::command]
+async fn install_python_package(package: String) -> Result<String, String> {
+    python_env::install_package(&package).await
+}
+
+// --- Pipelines ---
+
+#[tauri::command]
+async fn run_demucs(
+    app: tauri::AppHandle,
+    input_file: String,
+    output_dir: String,
+    stems: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    let result = pipeline::run_demucs(&input_file, &output_dir, &stems, |prog| {
+        let _ = app.emit("pipeline-progress", &prog);
+    })
+    .await?;
+    serde_json::to_value(result).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn run_transcribe(
+    app: tauri::AppHandle,
+    audio_file: String,
+    model_size: String,
+) -> Result<serde_json::Value, String> {
+    let result = pipeline::run_transcribe(&audio_file, &model_size, |prog| {
+        let _ = app.emit("pipeline-progress", &prog);
+    })
+    .await?;
+    serde_json::to_value(result).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn run_wan_generate(
+    app: tauri::AppHandle,
+    prompt: String,
+    output_path: String,
+    steps: u32,
+    width: u32,
+    height: u32,
+    num_frames: u32,
+    negative_prompt: String,
+) -> Result<serde_json::Value, String> {
+    let result = pipeline::run_wan_generate(
+        &prompt,
+        &output_path,
+        steps,
+        width,
+        height,
+        num_frames,
+        &negative_prompt,
+        |prog| {
+            let _ = app.emit("pipeline-progress", &prog);
+        },
+    )
+    .await?;
+    serde_json::to_value(result).map_err(|e| e.to_string())
+}
+
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let models_dir = models::default_models_dir();
@@ -161,6 +234,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState {
             sidecar: Mutex::new(SidecarManager::new(7860)),
             models_dir: Mutex::new(models_dir),
@@ -174,6 +248,12 @@ pub fn run() {
             start_engine,
             stop_engine,
             engine_status,
+            check_python_env,
+            setup_python_env,
+            install_python_package,
+            run_demucs,
+            run_transcribe,
+            run_wan_generate,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

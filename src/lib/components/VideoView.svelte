@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { isEngineRunning } from "../stores/engine";
+  import { listen } from "@tauri-apps/api/event";
+  import { save } from "@tauri-apps/plugin-dialog";
+  import * as api from "../api";
   import Icon from "./Icon.svelte";
 
   let prompt = $state("");
@@ -9,26 +11,70 @@
   let steps = $state(30);
   let generating = $state(false);
   let progress = $state(0);
+  let statusMessage = $state("");
+  let errorMessage = $state("");
+  let outputPath = $state("");
 
-  const resolutions = [
-    { value: "480p", label: "480p (854x480)" },
-    { value: "720p", label: "720p (1280x720)" },
-    { value: "1080p", label: "1080p (1920x1080)" },
-  ];
+  const resolutions: Record<string, { w: number; h: number; label: string }> = {
+    "480p": { w: 854, h: 480, label: "480p (854x480)" },
+    "720p": { w: 1280, h: 720, label: "720p (1280x720)" },
+    "1080p": { w: 1920, h: 1080, label: "1080p (1920x1080)" },
+  };
+
+  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
 
   async function generate() {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || generating) return;
+
+    let savePath: string | null = null;
+    if (isTauri) {
+      savePath = await save({
+        title: "儲存影片",
+        defaultPath: "output.mp4",
+        filters: [{ name: "Video", extensions: ["mp4"] }],
+      });
+      if (!savePath) return;
+    } else {
+      savePath = "output.mp4";
+    }
+
     generating = true;
     progress = 0;
+    statusMessage = "準備中...";
+    errorMessage = "";
+    outputPath = "";
 
-    // TODO: connect to Wan model pipeline
-    const interval = setInterval(() => {
-      progress += 2;
-      if (progress >= 100) {
-        clearInterval(interval);
-        generating = false;
-      }
-    }, 200);
+    const res = resolutions[resolution] ?? resolutions["720p"];
+    const numFrames = Math.max(4, duration * 4);
+
+    const unlisten = await listen<{ progress?: number; message?: string }>(
+      "pipeline-progress",
+      (event) => {
+        if (event.payload.progress != null) progress = event.payload.progress;
+        if (event.payload.message) statusMessage = event.payload.message;
+      },
+    );
+
+    try {
+      const result = await api.runWanGenerate(
+        prompt,
+        savePath,
+        steps,
+        res.w,
+        res.h,
+        numFrames,
+        negativePrompt,
+      );
+      outputPath = (result as { output?: string }).output ?? savePath;
+      statusMessage = "生成完成";
+      progress = 100;
+    } catch (err) {
+      errorMessage = String(err);
+      statusMessage = "";
+    } finally {
+      generating = false;
+      unlisten();
+    }
   }
 </script>
 
@@ -66,8 +112,8 @@
         <div class="control-group">
           <label class="control-label" for="v-res">解析度</label>
           <select id="v-res" bind:value={resolution} class="select-input">
-            {#each resolutions as r}
-              <option value={r.value}>{r.label}</option>
+            {#each Object.entries(resolutions) as [key, r]}
+              <option value={key}>{r.label}</option>
             {/each}
           </select>
         </div>
@@ -83,7 +129,7 @@
 
       <button class="btn-generate" onclick={generate} disabled={!prompt.trim() || generating}>
         {#if generating}
-          生成中... {progress}%
+          {statusMessage || "生成中..."} {progress}%
         {:else}
           開始生成
         {/if}
@@ -94,19 +140,24 @@
           <div class="progress-fill" style="width: {progress}%"></div>
         </div>
       {/if}
+
+      {#if errorMessage}
+        <div class="error-box">{errorMessage}</div>
+      {/if}
     </div>
 
     <div class="video-preview">
-      {#if !$isEngineRunning}
-        <div class="preview-empty">
-          <div class="preview-icon"><Icon name="video" size={48} /></div>
-          <p>影片生成需要先啟動 Wan 模型 pipeline</p>
-          <span class="hint">到「模型」頁面下載並配置 Wan model</span>
+      {#if outputPath}
+        <div class="preview-done">
+          <Icon name="video" size={32} />
+          <p>影片已生成</p>
+          <span class="output-path">{outputPath}</span>
         </div>
       {:else}
         <div class="preview-empty">
-          <div class="preview-icon"><Icon name="image" size={48} /></div>
+          <div class="preview-icon"><Icon name="video" size={48} /></div>
           <p>輸入提示詞開始生成</p>
+          <span class="hint">需要先安裝 Python 環境與 Wan 模型</span>
         </div>
       {/if}
     </div>
@@ -259,6 +310,30 @@
     transition: width 200ms ease;
   }
 
+  .error-box {
+    padding: 10px 12px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: var(--radius-sm);
+    color: #dc2626;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .error-box {
+      background: #450a0a;
+      border-color: #7f1d1d;
+      color: #fca5a5;
+    }
+  }
+
+  :global(:root[data-theme="dark"]) .error-box {
+    background: #450a0a;
+    border-color: #7f1d1d;
+    color: #fca5a5;
+  }
+
   .video-preview {
     flex: 1;
     display: flex;
@@ -289,5 +364,25 @@
   .hint {
     font-size: 12px;
     color: var(--fg-tertiary);
+  }
+
+  .preview-done {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    text-align: center;
+    color: var(--accent);
+  }
+
+  .preview-done p {
+    font-size: 16px;
+    font-weight: 600;
+  }
+
+  .output-path {
+    font-size: 11px;
+    color: var(--fg-tertiary);
+    font-family: "JetBrains Mono", monospace;
   }
 </style>

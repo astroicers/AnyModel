@@ -1,5 +1,6 @@
 <script lang="ts">
   import { engineStatus } from "../stores/engine";
+  import { open } from "@tauri-apps/plugin-dialog";
   import * as api from "../api";
 
   let llamaPort = $state(7860);
@@ -42,6 +43,15 @@
       try {
         await api.setModelsDir(modelsDir);
       } catch {}
+    }
+  }
+
+  async function pickModelsDir() {
+    if (!isTauri) return;
+    const selected = await open({ title: "選擇模型目錄", directory: true });
+    if (selected) {
+      modelsDir = selected as string;
+      await saveModelsDir();
     }
   }
 </script>
@@ -128,7 +138,10 @@
               <label for="s-dir">模型目錄</label>
               <span class="setting-hint">GGUF 和 safetensors 模型存放位置</span>
             </div>
-            <input id="s-dir" type="text" bind:value={modelsDir} class="setting-input wide" onblur={saveModelsDir} />
+            <div class="dir-row">
+              <input id="s-dir" type="text" bind:value={modelsDir} class="setting-input wide" onblur={saveModelsDir} />
+              <button class="btn-browse" onclick={pickModelsDir}>瀏覽</button>
+            </div>
           </div>
         </section>
       {:else if activeSection === "appearance"}
@@ -326,6 +339,30 @@
     min-width: 200px;
     font-family: "JetBrains Mono", monospace;
     font-size: 12px;
+  }
+
+  .dir-row {
+    display: flex;
+    gap: 8px;
+    flex: 1;
+    min-width: 200px;
+  }
+
+  .btn-browse {
+    padding: 6px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--fg-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: all var(--transition);
+  }
+
+  .btn-browse:hover {
+    background: var(--bg-surface-hover);
+    color: var(--fg);
   }
 
   .status-badge {

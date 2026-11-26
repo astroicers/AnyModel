@@ -1,33 +1,114 @@
 <script lang="ts">
+  import { listen } from "@tauri-apps/api/event";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import * as api from "../api";
   import Icon from "./Icon.svelte";
 
   let activeTab = $state<"separate" | "transcribe">("separate");
   let inputFile = $state("");
   let processing = $state(false);
   let progress = $state(0);
+  let statusMessage = $state("");
+  let errorMessage = $state("");
 
+  // Demucs state
   const stemOptions = [
     { id: "vocals", label: "人聲", checked: true },
     { id: "drums", label: "鼓", checked: true },
     { id: "bass", label: "貝斯", checked: true },
     { id: "other", label: "其他", checked: true },
   ];
-
   let stems = $state(stemOptions.map((s) => ({ ...s })));
+  let separationOutputs = $state<Record<string, string>>({});
 
-  async function processAudio() {
-    if (!inputFile.trim()) return;
+  // Transcribe state
+  let transcribeModel = $state("base");
+  let transcriptText = $state("");
+  let transcriptSegments = $state<{ start: number; end: number; text: string }[]>([]);
+
+  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
+
+  async function pickFile() {
+    if (!isTauri) return;
+    const selected = await open({
+      title: "選擇音訊檔案",
+      filters: [{ name: "Audio", extensions: ["mp3", "wav", "flac", "ogg", "m4a"] }],
+      multiple: false,
+    });
+    if (selected) inputFile = selected as string;
+  }
+
+  async function processDemucs() {
+    if (!inputFile.trim() || processing) return;
     processing = true;
     progress = 0;
+    statusMessage = "準備中...";
+    errorMessage = "";
+    separationOutputs = {};
 
-    // TODO: connect to Demucs pipeline
-    const interval = setInterval(() => {
-      progress += 3;
-      if (progress >= 100) {
-        clearInterval(interval);
-        processing = false;
-      }
-    }, 150);
+    const selectedStems = stems.filter((s) => s.checked).map((s) => s.id);
+    const outputDir = inputFile.replace(/\.[^.]+$/, "_stems");
+
+    const unlisten = await listen<{ progress?: number; message?: string }>(
+      "pipeline-progress",
+      (event) => {
+        if (event.payload.progress != null) progress = event.payload.progress;
+        if (event.payload.message) statusMessage = event.payload.message;
+      },
+    );
+
+    try {
+      const result = await api.runDemucs(inputFile, outputDir, selectedStems);
+      const outputs = (result as { outputs?: Record<string, string> }).outputs;
+      if (outputs) separationOutputs = outputs;
+      statusMessage = "分離完成";
+      progress = 100;
+    } catch (err) {
+      errorMessage = String(err);
+      statusMessage = "";
+    } finally {
+      processing = false;
+      unlisten();
+    }
+  }
+
+  async function processTranscribe() {
+    if (!inputFile.trim() || processing) return;
+    processing = true;
+    progress = 0;
+    statusMessage = "準備中...";
+    errorMessage = "";
+    transcriptText = "";
+    transcriptSegments = [];
+
+    const unlisten = await listen<{ progress?: number; message?: string }>(
+      "pipeline-progress",
+      (event) => {
+        if (event.payload.progress != null) progress = event.payload.progress;
+        if (event.payload.message) statusMessage = event.payload.message;
+      },
+    );
+
+    try {
+      const result = await api.runTranscribe(inputFile, transcribeModel);
+      const data = result as { text?: string; segments?: { start: number; end: number; text: string }[] };
+      transcriptText = data.text ?? "";
+      transcriptSegments = data.segments ?? [];
+      statusMessage = "辨識完成";
+      progress = 100;
+    } catch (err) {
+      errorMessage = String(err);
+      statusMessage = "";
+    } finally {
+      processing = false;
+      unlisten();
+    }
+  }
+
+  function formatTime(sec: number): string {
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${s.toString().padStart(2, "0")}`;
   }
 </script>
 
@@ -62,13 +143,16 @@
 
         <div class="control-group">
           <label class="control-label" for="a-input">音訊檔案</label>
-          <input
-            id="a-input"
-            type="text"
-            bind:value={inputFile}
-            placeholder="C:\music\song.mp3"
-            class="file-input"
-          />
+          <div class="file-row">
+            <input
+              id="a-input"
+              type="text"
+              bind:value={inputFile}
+              placeholder="C:\music\song.mp3"
+              class="file-input"
+            />
+            <button class="btn-browse" onclick={pickFile}>瀏覽</button>
+          </div>
         </div>
 
         <div class="control-group">
@@ -83,9 +167,9 @@
           </div>
         </div>
 
-        <button class="btn-process" onclick={processAudio} disabled={!inputFile.trim() || processing}>
+        <button class="btn-process" onclick={processDemucs} disabled={!inputFile.trim() || processing}>
           {#if processing}
-            處理中... {progress}%
+            {statusMessage || "處理中..."} {progress}%
           {:else}
             開始分離
           {/if}
@@ -96,36 +180,66 @@
             <div class="progress-fill" style="width: {progress}%"></div>
           </div>
         {/if}
+
+        {#if errorMessage}
+          <div class="error-box">{errorMessage}</div>
+        {/if}
       </div>
 
       <div class="result-panel">
-        <div class="result-empty">
-          <div class="result-icon"><Icon name="waveform" size={48} /></div>
-          <p>選擇音訊檔案並開始分離</p>
-          <span class="hint">支援 MP3、WAV、FLAC、OGG 格式</span>
-        </div>
+        {#if Object.keys(separationOutputs).length > 0}
+          <div class="result-list">
+            <h3>分離結果</h3>
+            {#each Object.entries(separationOutputs) as [stem, path]}
+              <div class="result-item">
+                <Icon name="waveform" size={16} />
+                <span class="stem-name">{stem}</span>
+                <span class="stem-path">{path}</span>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <div class="result-empty">
+            <div class="result-icon"><Icon name="waveform" size={48} /></div>
+            <p>選擇音訊檔案並開始分離</p>
+            <span class="hint">支援 MP3、WAV、FLAC、OGG 格式</span>
+          </div>
+        {/if}
       </div>
     {:else}
       <div class="tool-panel">
         <div class="tool-info">
-          <span class="pipeline-badge">Wav2Vec2</span>
+          <span class="pipeline-badge">Whisper</span>
           <p>將語音轉換為文字（離線處理）</p>
         </div>
 
         <div class="control-group">
           <label class="control-label" for="t-input">音訊檔案</label>
-          <input
-            id="t-input"
-            type="text"
-            bind:value={inputFile}
-            placeholder="C:\recordings\meeting.wav"
-            class="file-input"
-          />
+          <div class="file-row">
+            <input
+              id="t-input"
+              type="text"
+              bind:value={inputFile}
+              placeholder="C:\recordings\meeting.wav"
+              class="file-input"
+            />
+            <button class="btn-browse" onclick={pickFile}>瀏覽</button>
+          </div>
         </div>
 
-        <button class="btn-process" onclick={processAudio} disabled={!inputFile.trim() || processing}>
+        <div class="control-group">
+          <label class="control-label" for="t-model">模型大小</label>
+          <select id="t-model" bind:value={transcribeModel} class="select-input">
+            <option value="tiny">tiny (快速)</option>
+            <option value="base">base (平衡)</option>
+            <option value="small">small (較準確)</option>
+            <option value="medium">medium (高準確)</option>
+          </select>
+        </div>
+
+        <button class="btn-process" onclick={processTranscribe} disabled={!inputFile.trim() || processing}>
           {#if processing}
-            辨識中... {progress}%
+            {statusMessage || "辨識中..."} {progress}%
           {:else}
             開始辨識
           {/if}
@@ -136,14 +250,35 @@
             <div class="progress-fill" style="width: {progress}%"></div>
           </div>
         {/if}
+
+        {#if errorMessage}
+          <div class="error-box">{errorMessage}</div>
+        {/if}
       </div>
 
       <div class="result-panel">
-        <div class="result-empty">
-          <div class="result-icon"><Icon name="mic" size={48} /></div>
-          <p>辨識結果將顯示在這裡</p>
-          <span class="hint">支援中文和英文語音</span>
-        </div>
+        {#if transcriptText}
+          <div class="transcript-result">
+            <h3>辨識結果</h3>
+            <div class="transcript-text">{transcriptText}</div>
+            {#if transcriptSegments.length > 0}
+              <div class="segments">
+                {#each transcriptSegments as seg}
+                  <div class="segment">
+                    <span class="seg-time">{formatTime(seg.start)}</span>
+                    <span class="seg-text">{seg.text}</span>
+                  </div>
+                {/each}
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <div class="result-empty">
+            <div class="result-icon"><Icon name="mic" size={48} /></div>
+            <p>辨識結果將顯示在這裡</p>
+            <span class="hint">支援中文和英文語音</span>
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -246,7 +381,13 @@
     letter-spacing: 0.04em;
   }
 
+  .file-row {
+    display: flex;
+    gap: 8px;
+  }
+
   .file-input {
+    flex: 1;
     padding: 10px 12px;
     border: 1px solid var(--border);
     border-radius: var(--radius-sm);
@@ -256,6 +397,7 @@
     font-family: "JetBrains Mono", monospace;
     outline: none;
     transition: border-color var(--transition);
+    min-width: 0;
   }
 
   .file-input:focus {
@@ -264,6 +406,39 @@
 
   .file-input::placeholder {
     color: var(--fg-tertiary);
+  }
+
+  .btn-browse {
+    padding: 8px 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    color: var(--fg-secondary);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+    transition: all var(--transition);
+  }
+
+  .btn-browse:hover {
+    background: var(--bg-surface-hover);
+    color: var(--fg);
+  }
+
+  .select-input {
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--fg);
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color var(--transition);
+  }
+
+  .select-input:focus {
+    border-color: var(--accent);
   }
 
   .stem-grid {
@@ -329,12 +504,37 @@
     transition: width 150ms ease;
   }
 
+  .error-box {
+    padding: 10px 12px;
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-radius: var(--radius-sm);
+    color: #dc2626;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme="light"])) .error-box {
+      background: #450a0a;
+      border-color: #7f1d1d;
+      color: #fca5a5;
+    }
+  }
+
+  :global(:root[data-theme="dark"]) .error-box {
+    background: #450a0a;
+    border-color: #7f1d1d;
+    color: #fca5a5;
+  }
+
   .result-panel {
     flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
     min-width: 0;
+    overflow-y: auto;
   }
 
   .result-empty {
@@ -358,5 +558,90 @@
   .hint {
     font-size: 12px;
     color: var(--fg-tertiary);
+  }
+
+  .result-list,
+  .transcript-result {
+    width: 100%;
+    max-width: 600px;
+    padding: 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-self: flex-start;
+  }
+
+  .result-list h3,
+  .transcript-result h3 {
+    font-size: 15px;
+    font-weight: 600;
+  }
+
+  .result-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+  }
+
+  .stem-name {
+    font-weight: 600;
+    font-size: 13px;
+    min-width: 60px;
+  }
+
+  .stem-path {
+    font-size: 11px;
+    color: var(--fg-tertiary);
+    font-family: "JetBrains Mono", monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .transcript-text {
+    padding: 16px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    line-height: 1.8;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .segments {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 400px;
+    overflow-y: auto;
+  }
+
+  .segment {
+    display: flex;
+    gap: 10px;
+    padding: 6px 10px;
+    font-size: 12px;
+    border-radius: var(--radius-sm);
+  }
+
+  .segment:hover {
+    background: var(--bg-surface-hover);
+  }
+
+  .seg-time {
+    color: var(--accent);
+    font-family: "JetBrains Mono", monospace;
+    font-size: 11px;
+    min-width: 48px;
+  }
+
+  .seg-text {
+    color: var(--fg-secondary);
+    line-height: 1.5;
   }
 </style>
