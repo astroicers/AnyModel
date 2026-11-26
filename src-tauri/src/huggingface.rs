@@ -42,7 +42,7 @@ pub async fn search_gguf_models(query: &str) -> Result<Vec<HfSearchResult>, Stri
 
     let resp: Vec<HfModelResult> = client
         .get(&url)
-        .header("User-Agent", "LocModel-OSS/0.1")
+        .header("User-Agent", "AnyModel/0.1")
         .send()
         .await
         .map_err(|e| format!("HuggingFace request failed: {e}"))?
@@ -58,7 +58,7 @@ pub async fn search_gguf_models(query: &str) -> Result<Vec<HfSearchResult>, Stri
 
         let detail: serde_json::Value = match client
             .get(&files_url)
-            .header("User-Agent", "LocModel-OSS/0.1")
+            .header("User-Agent", "AnyModel/0.1")
             .send()
             .await
         {
@@ -121,7 +121,7 @@ where
     let client = reqwest::Client::new();
     let resp = client
         .get(url)
-        .header("User-Agent", "LocModel-OSS/0.1")
+        .header("User-Agent", "AnyModel/0.1")
         .send()
         .await
         .map_err(|e| format!("Download request failed: {e}"))?;

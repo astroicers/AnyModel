@@ -10,7 +10,7 @@
   let modelsDir = $state("");
   let theme = $state<"system" | "light" | "dark">("system");
   let language = $state<"zh-TW" | "en">("zh-TW");
-  let appVersion = $state("0.1.0-dev");
+  let appVersion = $state("0.1.0");
 
   const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
 
@@ -172,7 +172,7 @@
         </section>
       {:else if activeSection === "about"}
         <section class="settings-section">
-          <h3>關於 LocModel OSS</h3>
+          <h3>關於 AnyModel</h3>
           <div class="about-info">
             <div class="about-row">
               <span>版本</span>

@@ -108,7 +108,7 @@
     {#if messages.length === 0}
       <div class="empty-state">
         <div class="empty-icon"><Icon name="robot" size={48} /></div>
-        <h2>歡迎使用 LocModel OSS</h2>
+        <h2>歡迎使用 AnyModel</h2>
         <p>選擇一個本地模型開始對話，你的資料永遠不會離開這台電腦。</p>
         <div class="feature-chips">
           <span class="chip">完全離線</span>

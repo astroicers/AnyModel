@@ -19,8 +19,8 @@
 
 <aside class="sidebar">
   <div class="sidebar-header">
-    <h1 class="logo">LocModel</h1>
-    <span class="version">OSS v0.1</span>
+    <h1 class="logo">AnyModel</h1>
+    <span class="version">v0.1</span>
   </div>
 
   <nav class="sidebar-nav">

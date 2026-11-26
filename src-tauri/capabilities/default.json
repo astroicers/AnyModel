@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "Default capabilities for LocModel OSS",
+  "description": "Default capabilities for AnyModel",
   "windows": ["main"],
   "permissions": [
     "core:default",

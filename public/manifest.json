@@ -1,7 +1,7 @@
 {
-  "name": "LocModel OSS",
-  "short_name": "LocModel",
-  "description": "本地 AI 模型啟動器——完全離線、零資料回傳",
+  "name": "AnyModel",
+  "short_name": "AnyModel",
+  "description": "AnyModel — 本地 AI 模型啟動器，完全離線、零資料回傳",
   "theme_color": "#2b7a78",
   "background_color": "#1a1a2e",
   "display": "standalone",

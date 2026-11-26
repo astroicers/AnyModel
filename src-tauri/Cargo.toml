@@ -1,12 +1,12 @@
 [package]
-name = "locmodel-oss"
+name = "anymodel"
 version = "0.1.0"
 edition = "2021"
-description = "Open-source local AI launcher with unified UX"
+description = "Local AI model launcher — offline, zero data collection"
 license = "MIT"
 
 [lib]
-name = "locmodel_oss_lib"
+name = "anymodel_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

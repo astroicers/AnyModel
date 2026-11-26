@@ -72,7 +72,7 @@ pub fn scan_models_dir(dir: &Path) -> Vec<ModelEntry> {
 
 pub fn default_models_dir() -> PathBuf {
     let home = dirs_next::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    home.join("LocModelOSS").join("models")
+    home.join("AnyModel").join("models")
 }
 
 fn uuid_v4() -> String {

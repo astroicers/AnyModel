@@ -15,7 +15,7 @@ pub struct PythonEnvStatus {
 fn venv_dir() -> PathBuf {
     dirs_next::data_local_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("locmodel-oss")
+        .join("anymodel")
         .join("python-env")
 }
 
