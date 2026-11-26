@@ -1,5 +1,5 @@
 {
-  "$schema": "https://raw.githubusercontent.com/nicegui-org/nicegui/main/nicegui/resources/tauri/tauri.conf.json",
+  "$schema": "https://schema.tauri.app/config/2",
   "productName": "LocModel OSS",
   "identifier": "com.locmodel-oss.app",
   "version": "0.1.0",
@@ -44,14 +44,7 @@
   },
   "plugins": {
     "shell": {
-      "open": true,
-      "scope": [
-        {
-          "name": "llama-server",
-          "cmd": "llama-server",
-          "args": true
-        }
-      ]
+      "open": true
     }
   }
 }
