@@ -1,11 +1,16 @@
 <script lang="ts">
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
   import { engineStatus } from "../stores/engine";
+  import * as api from "../api";
   import type { ModelInfo } from "../types/model";
 
   let searchQuery = $state("");
   let showAddDialog = $state(false);
   let localPath = $state("");
+  let addError = $state("");
+  let gpuInfo = $state<{ name: string; vram_mb: number }[]>([]);
+
+  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
 
   const filteredModels = $derived(
     $models.filter(
@@ -15,13 +20,49 @@
     ),
   );
 
+  $effect(() => {
+    if (isTauri) {
+      api.detectGpu().then((gpus) => { gpuInfo = gpus; });
+      api.scanModels().then((manifest) => {
+        models.set(manifest.models.map((m) => ({
+          ...m,
+          quantization: inferQuantization(m.filename),
+          family: inferFamily(m.filename),
+          parameters: "—",
+          downloaded: true,
+        })));
+      });
+    }
+  });
+
+  function inferQuantization(filename: string): string {
+    const match = filename.match(/[_-](q[248][_a-z0-9]*)/i);
+    return match ? match[1].toUpperCase() : "FP16";
+  }
+
+  function inferFamily(filename: string): string {
+    const lower = filename.toLowerCase();
+    if (lower.includes("llama")) return "LLaMA";
+    if (lower.includes("qwen")) return "Qwen";
+    if (lower.includes("mistral")) return "Mistral";
+    if (lower.includes("phi")) return "Phi";
+    if (lower.includes("gemma")) return "Gemma";
+    return "Local";
+  }
+
   function selectModel(model: ModelInfo) {
     if (!model.downloaded) return;
     activeModelId.set(model.id);
   }
 
   async function startEngine(model: ModelInfo) {
-    // TODO: invoke Tauri command to start llama-server sidecar
+    if (isTauri && model.path) {
+      try {
+        await api.startEngine(model.path, -1, 7860);
+      } catch (e) {
+        console.error("Failed to start engine:", e);
+      }
+    }
     engineStatus.set({
       running: true,
       model: model.name,
@@ -31,22 +72,45 @@
   }
 
   async function stopEngine() {
-    // TODO: invoke Tauri command to stop sidecar
+    if (isTauri) {
+      try { await api.stopEngine(); } catch {}
+    }
     engineStatus.set({ running: false, port: 7860, gpuLayers: -1 });
   }
 
-  function addLocalModel() {
+  async function addLocalModel() {
     if (!localPath.trim()) return;
+    addError = "";
+
+    if (isTauri) {
+      try {
+        const entry = await api.addModel(localPath);
+        models.update((m) => [...m, {
+          ...entry,
+          quantization: inferQuantization(entry.filename),
+          family: inferFamily(entry.filename),
+          parameters: "—",
+          downloaded: true,
+        }]);
+        localPath = "";
+        showAddDialog = false;
+        return;
+      } catch (e) {
+        addError = String(e);
+        return;
+      }
+    }
+
     const filename = localPath.split(/[\\/]/).pop() || "unknown.gguf";
     const newModel: ModelInfo = {
       id: crypto.randomUUID(),
       name: filename.replace(/\.gguf$/, ""),
       filename,
       size: 0,
-      quantization: "unknown",
+      quantization: inferQuantization(filename),
       format: "gguf",
-      family: "Local",
-      parameters: "unknown",
+      family: inferFamily(filename),
+      parameters: "—",
       downloaded: true,
       path: localPath,
     };
@@ -61,6 +125,11 @@
     <div class="header-left">
       <h2>模型管理</h2>
       <span class="model-count">{$downloadedModels.length} 個已下載</span>
+      {#if gpuInfo.length > 0 && gpuInfo[0].name !== "No GPU detected"}
+        <span class="gpu-badge" title={gpuInfo[0].name}>
+          🖥️ {gpuInfo[0].name} ({gpuInfo[0].vram_mb} MB)
+        </span>
+      {/if}
     </div>
     <div class="header-actions">
       <div class="search-box">
@@ -144,8 +213,11 @@
           placeholder="C:\models\llama-3.2-3b-q4_k_m.gguf"
           class="dialog-input"
         />
+        {#if addError}
+          <p class="error-text">{addError}</p>
+        {/if}
         <div class="dialog-actions">
-          <button class="btn-outline" onclick={() => (showAddDialog = false)}>取消</button>
+          <button class="btn-outline" onclick={() => { showAddDialog = false; addError = ""; }}>取消</button>
           <button class="btn-primary" onclick={addLocalModel} disabled={!localPath.trim()}>確認新增</button>
         </div>
       </div>
@@ -185,6 +257,24 @@
   .model-count {
     font-size: 13px;
     color: var(--fg-tertiary);
+  }
+
+  .gpu-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+    background: var(--accent-subtle);
+    color: var(--accent);
+    border-radius: 100px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 300px;
+  }
+
+  .error-text {
+    font-size: 13px;
+    color: #ef4444;
   }
 
   .header-actions {
