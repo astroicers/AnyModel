@@ -1,13 +1,17 @@
 <script lang="ts">
   import { engineStatus } from "../stores/engine";
+  import * as api from "../api";
 
   let llamaPort = $state(7860);
   let gpuLayers = $state(-1);
   let contextLength = $state(4096);
   let threads = $state(0);
-  let modelsDir = $state("C:\\Users\\%USERNAME%\\LocModelOSS\\models");
+  let modelsDir = $state("");
   let theme = $state<"system" | "light" | "dark">("system");
   let language = $state<"zh-TW" | "zh-CN" | "en">("zh-TW");
+  let appVersion = $state("0.1.0-dev");
+
+  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
 
   const sections = [
     { id: "engine", label: "推理引擎" },
@@ -17,6 +21,29 @@
   ];
 
   let activeSection = $state("engine");
+
+  $effect(() => {
+    if (isTauri) {
+      api.getAppVersion().then((v) => { appVersion = v; });
+      api.scanModels().then((m) => { modelsDir = m.models_dir; });
+    }
+  });
+
+  $effect(() => {
+    if (theme === "system") {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+  });
+
+  async function saveModelsDir() {
+    if (isTauri && modelsDir) {
+      try {
+        await api.setModelsDir(modelsDir);
+      } catch {}
+    }
+  }
 </script>
 
 <div class="settings-page">
@@ -101,7 +128,7 @@
               <label for="s-dir">模型目錄</label>
               <span class="setting-hint">GGUF 和 safetensors 模型存放位置</span>
             </div>
-            <input id="s-dir" type="text" bind:value={modelsDir} class="setting-input wide" />
+            <input id="s-dir" type="text" bind:value={modelsDir} class="setting-input wide" onblur={saveModelsDir} />
           </div>
         </section>
       {:else if activeSection === "appearance"}
@@ -137,7 +164,7 @@
           <div class="about-info">
             <div class="about-row">
               <span>版本</span>
-              <span class="mono">0.1.0-dev</span>
+              <span class="mono">{appVersion}</span>
             </div>
             <div class="about-row">
               <span>框架</span>

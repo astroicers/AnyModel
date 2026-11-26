@@ -113,25 +113,35 @@ async fn start_engine(
     gpu_layers: i32,
     port: u16,
 ) -> Result<String, String> {
-    let mut mgr = state.sidecar.lock().unwrap();
-    *mgr = SidecarManager::new(port);
-    // Drop the lock before async operation
-    drop(mgr);
+    {
+        let mut mgr = state.sidecar.lock().unwrap();
+        *mgr = SidecarManager::new(port);
+    }
 
+    let model = PathBuf::from(&model_path);
     let mut mgr = state.sidecar.lock().unwrap();
-    // For now return the API base URL — actual process start
-    // requires tokio runtime integration with Tauri's async
+    // Use block_on workaround since Mutex guard isn't Send
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(
+            mgr.start_llama_server(model, gpu_layers)
+        )
+    })?;
+
     let base = mgr.api_base();
-    Ok(format!("Engine configured at {base} — start requires Windows build"))
+    Ok(base)
 }
 
 #[tauri::command]
-fn stop_engine(state: State<AppState>) -> Result<(), String> {
-    let mgr = state.sidecar.lock().unwrap();
+async fn stop_engine(state: State<'_, AppState>) -> Result<(), String> {
+    let mut mgr = state.sidecar.lock().unwrap();
     if !mgr.is_running() {
         return Err("Engine is not running".into());
     }
-    // Actual stop requires async + Windows build
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(
+            mgr.stop_llama_server()
+        )
+    })?;
     Ok(())
 }
 
