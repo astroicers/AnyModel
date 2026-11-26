@@ -7,3 +7,4 @@ target/
 !.env.example
 *.png
 !src-tauri/icons/*.png
+!public/*.png
