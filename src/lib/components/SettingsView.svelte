@@ -9,7 +9,7 @@
   let threads = $state(0);
   let modelsDir = $state("");
   let theme = $state<"system" | "light" | "dark">("system");
-  let language = $state<"zh-TW" | "zh-CN" | "en">("zh-TW");
+  let language = $state<"zh-TW" | "en">("zh-TW");
   let appVersion = $state("0.1.0-dev");
 
   const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
@@ -166,7 +166,6 @@
             </div>
             <select id="s-lang" bind:value={language} class="setting-input">
               <option value="zh-TW">繁體中文</option>
-              <option value="zh-CN">简体中文</option>
               <option value="en">English</option>
             </select>
           </div>
