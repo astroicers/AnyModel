@@ -1,5 +1,7 @@
 <script lang="ts">
   import { activeView, type ViewId } from "../stores/navigation";
+  import { engineStatus, isEngineRunning } from "../stores/engine";
+  import { activeModel } from "../stores/models";
 
   const navItems: { id: ViewId; label: string; icon: string }[] = [
     { id: "chat", label: "對話", icon: "💬" },
@@ -35,8 +37,14 @@
 
   <div class="sidebar-footer">
     <div class="status-indicator">
-      <span class="status-dot offline"></span>
-      <span class="status-text">引擎未啟動</span>
+      <span class="status-dot" class:online={$isEngineRunning} class:offline={!$isEngineRunning}></span>
+      <span class="status-text">
+        {#if $isEngineRunning}
+          {$engineStatus.model ?? "運行中"}
+        {:else}
+          引擎未啟動
+        {/if}
+      </span>
     </div>
   </div>
 </aside>
