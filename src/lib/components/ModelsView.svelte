@@ -1,6 +1,6 @@
 <script lang="ts">
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
-  import { engineStatus } from "../stores/engine";
+  import { engineStatus, lanMode, lanToken } from "../stores/engine";
   import { open } from "@tauri-apps/plugin-dialog";
   import { listen } from "@tauri-apps/api/event";
   import * as api from "../api";
@@ -8,8 +8,9 @@
   import type { ModelInfo } from "../types/model";
 
   let searchQuery = $state("");
-  let activeTab = $state<"installed" | "huggingface" | "local">("installed");
+  let activeTab = $state<"installed" | "huggingface" | "recommended" | "local">("installed");
   let gpuInfo = $state<{ name: string; vram_mb: number }[]>([]);
+  let recommendations = $state<api.ModelRecommendation[]>([]);
 
   // Local add
   let localPath = $state("");
@@ -37,6 +38,7 @@
   $effect(() => {
     if (isTauri) {
       api.detectGpu().then((gpus) => { gpuInfo = gpus; });
+      api.recommendModels().then((r) => { recommendations = r; });
       api.scanModels().then((manifest) => {
         models.set(manifest.models.map((m) => ({
           ...m,
@@ -76,12 +78,17 @@
   async function startEngine(model: ModelInfo) {
     if (isTauri && model.path) {
       try {
-        await api.startEngine(model.path, -1, 7860);
+        const autoLayers = await api.calculateGpuLayers(model.size);
+        const host = $lanMode ? "0.0.0.0" : undefined;
+        const apiKey = $lanMode ? $lanToken : undefined;
+        await api.startEngine(model.path, autoLayers, 7860, host, apiKey);
+        engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: autoLayers });
       } catch (e) {
         console.error("Failed to start engine:", e);
       }
+    } else {
+      engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: -1 });
     }
-    engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: -1 });
   }
 
   async function stopEngine() {
@@ -209,6 +216,9 @@
     <button class="tab" class:active={activeTab === "installed"} onclick={() => (activeTab = "installed")}>
       已安裝
     </button>
+    <button class="tab" class:active={activeTab === "recommended"} onclick={() => (activeTab = "recommended")}>
+      推薦
+    </button>
     <button class="tab" class:active={activeTab === "huggingface"} onclick={() => (activeTab = "huggingface")}>
       HuggingFace 下載
     </button>
@@ -218,7 +228,32 @@
   </div>
 
   <div class="tab-content">
-    {#if activeTab === "installed"}
+    {#if activeTab === "recommended"}
+      <div class="rec-container">
+        {#if recommendations.length > 0}
+          <p class="rec-intro">依據您的硬體規格，以下模型最適合您的系統。點擊搜尋按鈕可直接在 HuggingFace 下載。</p>
+          {#each recommendations as rec}
+            <div class="rec-card">
+              <div class="rec-card-header">
+                <span class="rec-category">{rec.category}</span>
+                <span class="rec-quant">推薦量化: {rec.recommended_quant}</span>
+              </div>
+              <p class="rec-desc">{rec.description}</p>
+              <div class="rec-queries">
+                {#each rec.hf_queries as q}
+                  <button class="rec-search-btn" onclick={() => { hfQuery = q; activeTab = "huggingface"; searchHuggingFace(); }}>
+                    {q}
+                  </button>
+                {/each}
+              </div>
+            </div>
+          {/each}
+        {:else}
+          <p class="loading-text">偵測硬體中...</p>
+        {/if}
+      </div>
+
+    {:else if activeTab === "installed"}
       <div class="search-bar">
         <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
           <circle cx="11" cy="11" r="8" /><path d="M21 21L16.65 16.65" />
@@ -857,5 +892,79 @@
 
   .btn-outline:hover {
     background: var(--bg-surface-hover);
+  }
+
+  .rec-container {
+    padding: 16px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .rec-intro {
+    font-size: 13px;
+    color: var(--fg-secondary);
+    line-height: 1.5;
+  }
+
+  .rec-card {
+    padding: 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .rec-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .rec-category {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .rec-quant {
+    font-size: 11px;
+    color: var(--fg-tertiary);
+    font-family: "JetBrains Mono", monospace;
+  }
+
+  .rec-desc {
+    font-size: 13px;
+    color: var(--fg-secondary);
+  }
+
+  .rec-queries {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 4px;
+  }
+
+  .rec-search-btn {
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: white;
+    transition: background var(--transition);
+  }
+
+  .rec-search-btn:hover {
+    background: var(--accent-hover);
+  }
+
+  .loading-text {
+    font-size: 13px;
+    color: var(--fg-tertiary);
+    font-style: italic;
+    padding: 24px;
   }
 </style>

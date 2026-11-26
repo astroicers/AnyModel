@@ -142,6 +142,8 @@ async fn start_engine(
     model_path: String,
     gpu_layers: i32,
     port: u16,
+    host: Option<String>,
+    api_key: Option<String>,
 ) -> Result<String, String> {
     {
         let mut mgr = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?;
@@ -151,7 +153,7 @@ async fn start_engine(
     let model = PathBuf::from(&model_path);
     let mut mgr = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?;
     tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current().block_on(mgr.start_llama_server(model, gpu_layers))
+        tokio::runtime::Handle::current().block_on(mgr.start_llama_server(model, gpu_layers, host, api_key))
     })?;
 
     let base = mgr.api_base();
@@ -310,6 +312,45 @@ fn recommend_models_for_hardware() -> serde_json::Value {
     let hw = hardware::detect_system();
     let recs = hardware::recommend_models(&hw);
     serde_json::to_value(&recs).unwrap_or_default()
+}
+
+#[tauri::command]
+fn calculate_gpu_layers(model_size: u64) -> i32 {
+    let hw = hardware::detect_system();
+    let max_vram = hw.gpus.iter().map(|g| g.vram_mb).max().unwrap_or(0);
+    hardware::calculate_gpu_layers(model_size, max_vram)
+}
+
+#[tauri::command]
+fn generate_lan_token() -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let pid = std::process::id();
+    let mut hasher = DefaultHasher::new();
+    now.hash(&mut hasher);
+    pid.hash(&mut hasher);
+    format!("am-{:016x}", hasher.finish())
+}
+
+#[tauri::command]
+fn get_local_ip() -> String {
+    #[cfg(target_os = "windows")]
+    {
+        let output = std::process::Command::new("powershell")
+            .args(["-Command", "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.PrefixOrigin -eq 'Dhcp' } | Select-Object -First 1).IPAddress"])
+            .output();
+        if let Ok(out) = output {
+            let ip = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            if !ip.is_empty() && ip.contains('.') {
+                return ip;
+            }
+        }
+    }
+    "127.0.0.1".into()
 }
 
 #[tauri::command]
@@ -494,6 +535,9 @@ pub fn run() {
             agent_write_file,
             agent_list_dir,
             agent_run_script,
+            calculate_gpu_layers,
+            generate_lan_token,
+            get_local_ip,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

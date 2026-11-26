@@ -1,14 +1,17 @@
 <script lang="ts">
-  import { engineStatus, isEngineRunning } from "../stores/engine";
+  import { engineStatus, isEngineRunning, thinkingMode, lanMode, lanToken } from "../stores/engine";
   import Icon from "./Icon.svelte";
 
   interface ChatMessage {
     role: "user" | "assistant";
     content: string;
+    thinking?: string;
     tokenCount?: number;
     tokensPerSec?: number;
     duration?: number;
   }
+
+  let showThinking = $state<Record<number, boolean>>({});
 
   let inputValue = $state("");
   let messages = $state<ChatMessage[]>([]);
@@ -44,13 +47,25 @@
     let tokenCount = 0;
 
     try {
-      const apiMessages = messages
-        .slice(0, -1)
-        .map((m) => ({ role: m.role, content: m.content }));
+      const apiMessages: { role: string; content: string }[] = [];
+      if ($thinkingMode) {
+        apiMessages.push({
+          role: "system",
+          content: "Think step by step before answering. Put your reasoning inside <think>...</think> tags, then give your final answer outside the tags.",
+        });
+      }
+      apiMessages.push(
+        ...messages.slice(0, -1).map((m) => ({ role: m.role, content: m.content })),
+      );
+
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if ($lanMode && $lanToken) {
+        headers["Authorization"] = `Bearer ${$lanToken}`;
+      }
 
       const res = await fetch(`${getApiBase()}/chat/completions`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           messages: apiMessages,
           stream: true,
@@ -107,6 +122,16 @@
 
       if (!messages[assistantIdx].content) {
         messages[assistantIdx].content = "(模型未產生回覆)";
+      }
+
+      const raw = messages[assistantIdx].content;
+      const thinkMatch = raw.match(/<think>([\s\S]*?)<\/think>/);
+      if (thinkMatch) {
+        messages[assistantIdx] = {
+          ...messages[assistantIdx],
+          thinking: thinkMatch[1].trim(),
+          content: raw.replace(/<think>[\s\S]*?<\/think>/, "").trim(),
+        };
       }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") {
@@ -172,6 +197,19 @@
             {#if msg.role === "assistant" && isStreaming && i === messages.length - 1 && !msg.content}
               <span class="typing-indicator">thinking...</span>
             {:else if msg.role === "assistant"}
+              {#if msg.thinking}
+                <div class="thinking-block">
+                  <button class="thinking-toggle" onclick={() => { showThinking = { ...showThinking, [i]: !showThinking[i] }; }}>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="transform: rotate({showThinking[i] ? '90deg' : '0deg'}); transition: transform 0.2s">
+                      <polyline points="9 18 15 12 9 6"/>
+                    </svg>
+                    思考過程
+                  </button>
+                  {#if showThinking[i]}
+                    <div class="thinking-content">{msg.thinking}</div>
+                  {/if}
+                </div>
+              {/if}
               {#each parseContent(msg.content) as block}
                 {#if block.type === "code"}
                   <div class="code-block">
@@ -200,6 +238,20 @@
   </div>
 
   <form class="chat-input-area" onsubmit={handleSubmit}>
+    <div class="chat-toolbar">
+      <button
+        type="button"
+        class="toolbar-btn"
+        class:active={$thinkingMode}
+        onclick={() => thinkingMode.update(v => !v)}
+        title="思考模式：讓模型先推理再回答"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>
+        </svg>
+        思考
+      </button>
+    </div>
     <div class="input-wrapper">
       <input
         type="text"
@@ -371,6 +423,66 @@
 
   .code-content code {
     font-family: inherit;
+  }
+
+  .chat-toolbar {
+    display: flex;
+    gap: 6px;
+    padding: 0 0 6px;
+  }
+
+  .toolbar-btn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 500;
+    border-radius: 100px;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--fg-secondary);
+    transition: all var(--transition);
+  }
+
+  .toolbar-btn:hover {
+    border-color: var(--accent);
+    color: var(--fg);
+  }
+
+  .toolbar-btn.active {
+    background: var(--accent-subtle);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .thinking-block {
+    margin: 4px 0 8px;
+    border-left: 2px solid var(--accent);
+    padding-left: 10px;
+  }
+
+  .thinking-toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--accent);
+    padding: 2px 0;
+  }
+
+  .thinking-toggle:hover {
+    opacity: 0.8;
+  }
+
+  .thinking-content {
+    font-size: 12px;
+    color: var(--fg-tertiary);
+    line-height: 1.6;
+    white-space: pre-wrap;
+    margin-top: 4px;
+    padding: 6px 0;
   }
 
   .chat-input-area {

@@ -23,8 +23,8 @@ export async function addModel(path: string) {
   return invoke<ModelInfo>("add_model", { path });
 }
 
-export async function startEngine(modelPath: string, gpuLayers: number, port: number) {
-  return invoke<string>("start_engine", { modelPath, gpuLayers, port });
+export async function startEngine(modelPath: string, gpuLayers: number, port: number, host?: string, apiKey?: string) {
+  return invoke<string>("start_engine", { modelPath, gpuLayers, port, host: host ?? null, apiKey: apiKey ?? null });
 }
 
 export async function stopEngine() {
@@ -99,6 +99,7 @@ export interface ModelRecommendation {
   min_vram_mb: number;
   recommended_quant: string;
   examples: string[];
+  hf_queries: string[];
 }
 
 export interface EngineInfo {
@@ -122,6 +123,18 @@ export async function checkEngine() {
 
 export async function installEngine() {
   return invoke<string>("install_engine");
+}
+
+export async function calculateGpuLayers(modelSize: number) {
+  return invoke<number>("calculate_gpu_layers", { modelSize });
+}
+
+export async function generateLanToken() {
+  return invoke<string>("generate_lan_token");
+}
+
+export async function getLocalIp() {
+  return invoke<string>("get_local_ip");
 }
 
 // --- Image Generation ---

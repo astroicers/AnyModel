@@ -26,6 +26,7 @@ pub struct ModelRecommendation {
     pub min_vram_mb: u64,
     pub recommended_quant: String,
     pub examples: Vec<String>,
+    pub hf_queries: Vec<String>,
 }
 
 #[cfg(target_os = "windows")]
@@ -71,6 +72,10 @@ pub fn recommend_models(hw: &SystemHardware) -> Vec<ModelRecommendation> {
                 "Qwen2.5-72B-Instruct-Q4_K_M.gguf".into(),
                 "Llama-3.1-70B-Instruct-Q4_K_M.gguf".into(),
             ],
+            hf_queries: vec![
+                "Qwen2.5 72B GGUF".into(),
+                "Llama 3.1 70B GGUF".into(),
+            ],
         });
     }
 
@@ -84,6 +89,11 @@ pub fn recommend_models(hw: &SystemHardware) -> Vec<ModelRecommendation> {
                 "Qwen2.5-14B-Instruct-Q5_K_M.gguf".into(),
                 "Llama-3.1-8B-Instruct-Q5_K_M.gguf".into(),
                 "Mistral-7B-Instruct-v0.3-Q5_K_M.gguf".into(),
+            ],
+            hf_queries: vec![
+                "Qwen2.5 14B GGUF".into(),
+                "Llama 3.1 8B GGUF".into(),
+                "Mistral 7B GGUF".into(),
             ],
         });
     }
@@ -99,6 +109,11 @@ pub fn recommend_models(hw: &SystemHardware) -> Vec<ModelRecommendation> {
                 "Llama-3.2-3B-Instruct-Q8_0.gguf".into(),
                 "Phi-3.5-mini-instruct-Q8_0.gguf".into(),
             ],
+            hf_queries: vec![
+                "Qwen2.5 3B GGUF".into(),
+                "Llama 3.2 3B GGUF".into(),
+                "Phi 3.5 mini GGUF".into(),
+            ],
         });
     }
 
@@ -112,10 +127,83 @@ pub fn recommend_models(hw: &SystemHardware) -> Vec<ModelRecommendation> {
                 "Qwen2.5-1.5B-Instruct-Q4_K_M.gguf".into(),
                 "TinyLlama-1.1B-Chat-v1.0-Q4_K_M.gguf".into(),
             ],
+            hf_queries: vec![
+                "Qwen2.5 1.5B GGUF".into(),
+                "TinyLlama GGUF".into(),
+            ],
         });
     }
 
     recs
+}
+
+fn estimate_total_layers(model_size_mb: u64) -> u32 {
+    match model_size_mb {
+        0..=500 => 22,
+        501..=1500 => 24,
+        1501..=3000 => 28,
+        3001..=5000 => 32,
+        5001..=9000 => 32,
+        9001..=15000 => 40,
+        15001..=25000 => 48,
+        25001..=50000 => 64,
+        _ => 80,
+    }
+}
+
+pub fn calculate_gpu_layers(model_size_bytes: u64, vram_mb: u64) -> i32 {
+    if vram_mb == 0 {
+        return 0;
+    }
+
+    let model_size_mb = model_size_bytes / (1024 * 1024);
+    if model_size_mb == 0 {
+        return -1;
+    }
+
+    let vram_headroom: u64 = 512;
+    let usable_vram = vram_mb.saturating_sub(vram_headroom);
+
+    if usable_vram >= model_size_mb {
+        return -1;
+    }
+
+    let total_layers = estimate_total_layers(model_size_mb);
+    let fraction = usable_vram as f64 / model_size_mb as f64;
+    let gpu_layers = (total_layers as f64 * fraction).floor() as i32;
+    gpu_layers.max(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_gpu_layers_no_vram() {
+        assert_eq!(calculate_gpu_layers(4_000_000_000, 0), 0);
+    }
+
+    #[test]
+    fn test_gpu_layers_full_fit() {
+        assert_eq!(calculate_gpu_layers(4_000_000_000, 8000), -1);
+    }
+
+    #[test]
+    fn test_gpu_layers_partial_fit() {
+        let layers = calculate_gpu_layers(8_000_000_000, 4000);
+        assert!(layers > 0 && layers < 32, "Expected partial layers, got {layers}");
+    }
+
+    #[test]
+    fn test_gpu_layers_zero_model() {
+        assert_eq!(calculate_gpu_layers(0, 8000), -1);
+    }
+
+    #[test]
+    fn test_gpu_layers_tiny_vram() {
+        let layers = calculate_gpu_layers(40_000_000_000, 2000);
+        assert!(layers >= 0 && layers < 10, "Expected few layers for tiny VRAM, got {layers}");
+    }
 }
 
 #[cfg(target_os = "windows")]

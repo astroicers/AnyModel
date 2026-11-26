@@ -8,3 +8,8 @@ export const engineStatus = writable<EngineStatus>({
 });
 
 export const isEngineRunning = derived(engineStatus, ($s) => $s.running);
+
+export const lanMode = writable(false);
+export const lanToken = writable("");
+export const lanLocalIp = writable("127.0.0.1");
+export const thinkingMode = writable(false);
