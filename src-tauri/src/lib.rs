@@ -1,4 +1,6 @@
+mod engine_installer;
 mod gpu;
+mod hardware;
 mod huggingface;
 mod models;
 mod pipeline;
@@ -295,6 +297,165 @@ async fn download_hf_model(
     Ok(dest.to_string_lossy().to_string())
 }
 
+// --- Hardware & Engine ---
+
+#[tauri::command]
+fn detect_hardware() -> serde_json::Value {
+    let hw = hardware::detect_system();
+    serde_json::to_value(&hw).unwrap_or_default()
+}
+
+#[tauri::command]
+fn recommend_models_for_hardware() -> serde_json::Value {
+    let hw = hardware::detect_system();
+    let recs = hardware::recommend_models(&hw);
+    serde_json::to_value(&recs).unwrap_or_default()
+}
+
+#[tauri::command]
+fn check_engine() -> serde_json::Value {
+    let info = engine_installer::check_engine();
+    serde_json::to_value(&info).unwrap_or_default()
+}
+
+#[tauri::command]
+async fn install_engine(app: tauri::AppHandle) -> Result<String, String> {
+    let app_handle = app.clone();
+    engine_installer::download_and_install(move |prog| {
+        let _ = app_handle.emit("engine-install-progress", serde_json::json!({
+            "status": prog.status,
+            "progress": prog.progress,
+            "message": prog.message,
+        }));
+    })
+    .await
+}
+
+// --- Image Generation ---
+
+#[tauri::command]
+async fn run_image_generate(
+    app: tauri::AppHandle,
+    prompt: String,
+    output_path: String,
+    width: u32,
+    height: u32,
+    steps: u32,
+    seed: i64,
+    negative_prompt: String,
+    model: String,
+    count: u32,
+) -> Result<serde_json::Value, String> {
+    if width == 0 || width > 2048 || height == 0 || height > 2048 {
+        return Err("解析度必須在 1-2048 之間".into());
+    }
+    if steps == 0 || steps > 100 {
+        return Err("步數必須在 1-100 之間".into());
+    }
+    if count == 0 || count > 8 {
+        return Err("數量必須在 1-8 之間".into());
+    }
+    let result = pipeline::run_image_generate(
+        &prompt,
+        &output_path,
+        width,
+        height,
+        steps,
+        seed,
+        &negative_prompt,
+        &model,
+        count,
+        |prog| {
+            let _ = app.emit("pipeline-progress", &prog);
+        },
+    )
+    .await?;
+    serde_json::to_value(result).map_err(|e| e.to_string())
+}
+
+// --- Agent ---
+
+#[tauri::command]
+fn agent_read_file(path: String) -> Result<String, String> {
+    let p = validate_user_path(&path)?;
+    std::fs::read_to_string(&p).map_err(|e| format!("讀取失敗: {e}"))
+}
+
+#[tauri::command]
+fn agent_write_file(path: String, content: String) -> Result<(), String> {
+    let p = validate_user_path(&path)?;
+    if let Some(parent) = p.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(&p, &content).map_err(|e| format!("寫入失敗: {e}"))
+}
+
+#[tauri::command]
+fn agent_list_dir(path: String) -> Result<Vec<serde_json::Value>, String> {
+    let p = validate_user_path(&path)?;
+    let mut entries = Vec::new();
+    let dir = std::fs::read_dir(&p).map_err(|e| format!("無法讀取目錄: {e}"))?;
+    for entry in dir.flatten() {
+        let meta = entry.metadata().ok();
+        entries.push(serde_json::json!({
+            "name": entry.file_name().to_string_lossy(),
+            "is_dir": meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+            "size": meta.as_ref().map(|m| m.len()).unwrap_or(0),
+        }));
+    }
+    Ok(entries)
+}
+
+#[tauri::command]
+async fn agent_run_script(
+    app: tauri::AppHandle,
+    working_dir: String,
+    script_content: String,
+    language: String,
+) -> Result<serde_json::Value, String> {
+    let dir = validate_user_path(&working_dir)?;
+
+    let (cmd, ext) = match language.as_str() {
+        "python" => ("python", "py"),
+        "powershell" => ("powershell", "ps1"),
+        _ => return Err("不支援的語言，僅支援 python 和 powershell".into()),
+    };
+
+    let temp_script = dir.join(format!("_anymodel_agent_temp.{ext}"));
+    std::fs::write(&temp_script, &script_content)
+        .map_err(|e| format!("無法寫入腳本: {e}"))?;
+
+    let mut command = tokio::process::Command::new(cmd);
+    if language == "powershell" {
+        command.args(["-ExecutionPolicy", "Bypass", "-File"]);
+    }
+    command
+        .arg(temp_script.to_str().unwrap_or(""))
+        .current_dir(&dir)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+
+    let output = command.output().await.map_err(|e| format!("執行失敗: {e}"))?;
+    let _ = std::fs::remove_file(&temp_script);
+
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
+    let _ = app.emit("agent-output", serde_json::json!({
+        "stdout": &stdout,
+        "stderr": &stderr,
+        "exit_code": output.status.code(),
+    }));
+
+    Ok(serde_json::json!({
+        "success": output.status.success(),
+        "stdout": stdout,
+        "stderr": stderr,
+        "exit_code": output.status.code(),
+    }))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let models_dir = models::default_models_dir();
@@ -324,6 +485,15 @@ pub fn run() {
             run_wan_generate,
             search_hf_models,
             download_hf_model,
+            detect_hardware,
+            recommend_models_for_hardware,
+            check_engine,
+            install_engine,
+            run_image_generate,
+            agent_read_file,
+            agent_write_file,
+            agent_list_dir,
+            agent_run_script,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

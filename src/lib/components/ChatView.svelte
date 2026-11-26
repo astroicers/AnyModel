@@ -2,8 +2,16 @@
   import { engineStatus, isEngineRunning } from "../stores/engine";
   import Icon from "./Icon.svelte";
 
+  interface ChatMessage {
+    role: "user" | "assistant";
+    content: string;
+    tokenCount?: number;
+    tokensPerSec?: number;
+    duration?: number;
+  }
+
   let inputValue = $state("");
-  let messages = $state<{ role: "user" | "assistant"; content: string }[]>([]);
+  let messages = $state<ChatMessage[]>([]);
   let isStreaming = $state(false);
   let abortController: AbortController | null = null;
 
@@ -31,6 +39,9 @@
     const assistantIdx = messages.length - 1;
     isStreaming = true;
     abortController = new AbortController();
+
+    const startTime = performance.now();
+    let tokenCount = 0;
 
     try {
       const apiMessages = messages
@@ -74,14 +85,25 @@
             const chunk = JSON.parse(data);
             const delta = chunk.choices?.[0]?.delta?.content;
             if (delta) {
+              tokenCount++;
               messages[assistantIdx] = {
                 ...messages[assistantIdx],
                 content: messages[assistantIdx].content + delta,
+                tokenCount,
               };
             }
           } catch {}
         }
       }
+
+      const duration = (performance.now() - startTime) / 1000;
+      const tps = tokenCount / Math.max(duration, 0.001);
+      messages[assistantIdx] = {
+        ...messages[assistantIdx],
+        tokenCount,
+        tokensPerSec: Math.round(tps * 10) / 10,
+        duration: Math.round(duration * 10) / 10,
+      };
 
       if (!messages[assistantIdx].content) {
         messages[assistantIdx].content = "(模型未產生回覆)";
@@ -100,6 +122,33 @@
 
   function stopStreaming() {
     abortController?.abort();
+  }
+
+  function copyCode(code: string) {
+    navigator.clipboard.writeText(code).catch(() => {});
+  }
+
+  interface ContentBlock { type: "text" | "code"; content: string; lang: string }
+
+  function parseContent(raw: string): ContentBlock[] {
+    const blocks: ContentBlock[] = [];
+    const regex = /```(\w*)\n([\s\S]*?)```/g;
+    let lastIndex = 0;
+    let match;
+
+    while ((match = regex.exec(raw)) !== null) {
+      if (match.index > lastIndex) {
+        blocks.push({ type: "text", content: raw.slice(lastIndex, match.index), lang: "" });
+      }
+      blocks.push({ type: "code", content: match[2], lang: match[1] || "code" });
+      lastIndex = regex.lastIndex;
+    }
+
+    if (lastIndex < raw.length) {
+      blocks.push({ type: "text", content: raw.slice(lastIndex), lang: "" });
+    }
+
+    return blocks.length > 0 ? blocks : [{ type: "text", content: raw, lang: "" }];
   }
 </script>
 
@@ -122,10 +171,29 @@
           <div class="message-bubble">
             {#if msg.role === "assistant" && isStreaming && i === messages.length - 1 && !msg.content}
               <span class="typing-indicator">thinking...</span>
+            {:else if msg.role === "assistant"}
+              {#each parseContent(msg.content) as block}
+                {#if block.type === "code"}
+                  <div class="code-block">
+                    <div class="code-header">
+                      <span class="code-lang">{block.lang}</span>
+                      <button class="copy-btn" onclick={() => copyCode(block.content)}>複製</button>
+                    </div>
+                    <pre class="code-content"><code>{block.content}</code></pre>
+                  </div>
+                {:else}
+                  <span class="msg-text">{block.content}</span>
+                {/if}
+              {/each}
             {:else}
               <span class="msg-text">{msg.content}</span>
             {/if}
           </div>
+          {#if msg.role === "assistant" && msg.tokensPerSec && !isStreaming}
+            <div class="msg-stats">
+              {msg.tokenCount} tokens · {msg.tokensPerSec} tok/s · {msg.duration}s
+            </div>
+          {/if}
         </div>
       {/each}
     {/if}
@@ -221,10 +289,12 @@
 
   .message {
     display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
 
   .message.user {
-    justify-content: flex-end;
+    align-items: flex-end;
   }
 
   .message-bubble {
@@ -240,6 +310,67 @@
     background: var(--accent);
     color: white;
     border-color: transparent;
+  }
+
+  .msg-stats {
+    font-size: 11px;
+    color: var(--fg-tertiary);
+    padding: 0 4px;
+    font-family: "JetBrains Mono", monospace;
+  }
+
+  .code-block {
+    margin: 8px 0;
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    border: 1px solid var(--border-subtle);
+  }
+
+  .code-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 10px;
+    background: var(--bg-surface-hover);
+    font-size: 11px;
+  }
+
+  .code-lang {
+    color: var(--fg-tertiary);
+    font-family: "JetBrains Mono", monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .copy-btn {
+    padding: 2px 8px;
+    font-size: 11px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-surface);
+    color: var(--fg-secondary);
+    border: 1px solid var(--border);
+    transition: all var(--transition);
+  }
+
+  .copy-btn:hover {
+    background: var(--accent);
+    color: white;
+    border-color: var(--accent);
+  }
+
+  .code-content {
+    padding: 10px 12px;
+    margin: 0;
+    font-size: 12px;
+    font-family: "JetBrains Mono", monospace;
+    overflow-x: auto;
+    line-height: 1.5;
+    color: var(--fg);
+    background: var(--bg);
+  }
+
+  .code-content code {
+    font-family: inherit;
   }
 
   .chat-input-area {

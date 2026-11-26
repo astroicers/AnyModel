@@ -88,6 +88,41 @@ pub async fn run_wan_generate(
     run_script(script.to_str().unwrap_or(""), &args, on_progress).await
 }
 
+pub async fn run_image_generate(
+    prompt: &str,
+    output_path: &str,
+    width: u32,
+    height: u32,
+    steps: u32,
+    seed: i64,
+    negative_prompt: &str,
+    model: &str,
+    count: u32,
+    on_progress: impl Fn(PipelineProgress),
+) -> Result<PipelineProgress, String> {
+    let script = scripts_dir().join("image_generate.py");
+    let width_s = width.to_string();
+    let height_s = height.to_string();
+    let steps_s = steps.to_string();
+    let seed_s = seed.to_string();
+    let count_s = count.to_string();
+    let mut args = vec![
+        prompt, output_path,
+        "--width", &width_s,
+        "--height", &height_s,
+        "--steps", &steps_s,
+        "--seed", &seed_s,
+        "--model", model,
+        "--count", &count_s,
+    ];
+    if !negative_prompt.is_empty() {
+        args.push("--negative");
+        args.push(negative_prompt);
+    }
+
+    run_script(script.to_str().unwrap_or(""), &args, on_progress).await
+}
+
 async fn run_script(
     script: &str,
     args: &[&str],

@@ -7,8 +7,10 @@
   const navItems: { id: ViewId; label: string; icon: IconName }[] = [
     { id: "chat", label: "對話", icon: "chat" },
     { id: "models", label: "模型", icon: "brain" },
+    { id: "image", label: "畫圖", icon: "image" },
     { id: "video", label: "影片", icon: "video" },
     { id: "audio", label: "音訊", icon: "music" },
+    { id: "agent", label: "Agent", icon: "robot" },
     { id: "settings", label: "設定", icon: "settings" },
   ];
 

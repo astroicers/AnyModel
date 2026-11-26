@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { listen } from "@tauri-apps/api/event";
   import { engineStatus } from "../stores/engine";
   import { open } from "@tauri-apps/plugin-dialog";
   import * as api from "../api";
@@ -12,9 +13,17 @@
   let language = $state<"zh-TW" | "en">("zh-TW");
   let appVersion = $state("0.1.0");
 
+  let hardware = $state<api.SystemHardware | null>(null);
+  let engineInfo = $state<api.EngineInfo | null>(null);
+  let recommendations = $state<api.ModelRecommendation[]>([]);
+  let isInstalling = $state(false);
+  let installProgress = $state(0);
+  let installMsg = $state("");
+
   const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
 
   const sections = [
+    { id: "hardware", label: "硬體資訊" },
     { id: "engine", label: "推理引擎" },
     { id: "storage", label: "儲存路徑" },
     { id: "appearance", label: "外觀" },
@@ -27,8 +36,37 @@
     if (isTauri) {
       api.getAppVersion().then((v) => { appVersion = v; });
       api.scanModels().then((m) => { modelsDir = m.models_dir; });
+      api.detectHardware().then((h) => { hardware = h; });
+      api.checkEngine().then((e) => { engineInfo = e; });
+      api.recommendModels().then((r) => { recommendations = r; });
     }
   });
+
+  async function handleInstallEngine() {
+    if (isInstalling) return;
+    isInstalling = true;
+    installProgress = 0;
+    installMsg = "準備中...";
+
+    const unlisten = await listen<{ progress: number; message: string }>(
+      "engine-install-progress",
+      (event) => {
+        installProgress = event.payload.progress;
+        installMsg = event.payload.message;
+      },
+    );
+
+    try {
+      await api.installEngine();
+      engineInfo = await api.checkEngine();
+      installMsg = "安裝完成！";
+    } catch (e) {
+      installMsg = `安裝失敗: ${e}`;
+    } finally {
+      isInstalling = false;
+      unlisten();
+    }
+  }
 
   $effect(() => {
     if (theme === "system") {
@@ -75,7 +113,61 @@
     </nav>
 
     <div class="settings-content">
-      {#if activeSection === "engine"}
+      {#if activeSection === "hardware"}
+        <section class="settings-section">
+          <h3>硬體偵測</h3>
+          <p class="section-desc">自動偵測系統硬體規格，推薦適合的模型</p>
+
+          {#if hardware}
+            <div class="hw-grid">
+              <div class="hw-card">
+                <span class="hw-label">CPU</span>
+                <span class="hw-value">{hardware.cpu_name}</span>
+                <span class="hw-detail">{hardware.cpu_cores} 核心</span>
+              </div>
+              <div class="hw-card">
+                <span class="hw-label">記憶體</span>
+                <span class="hw-value">{(hardware.ram_total_mb / 1024).toFixed(1)} GB</span>
+                <span class="hw-detail">可用 {(hardware.ram_available_mb / 1024).toFixed(1)} GB</span>
+              </div>
+              <div class="hw-card">
+                <span class="hw-label">磁碟空間</span>
+                <span class="hw-value">{hardware.disk_free_gb.toFixed(0)} GB 可用</span>
+              </div>
+              {#each hardware.gpus as gpu}
+                <div class="hw-card" class:nvidia={gpu.vendor === "NVIDIA"}>
+                  <span class="hw-label">GPU</span>
+                  <span class="hw-value">{gpu.name}</span>
+                  <span class="hw-detail">
+                    {gpu.vram_mb > 0 ? `${(gpu.vram_mb / 1024).toFixed(1)} GB VRAM` : "VRAM 未偵測"}
+                    {gpu.cuda_available ? " · CUDA" : ""}
+                  </span>
+                </div>
+              {/each}
+            </div>
+
+            {#if recommendations.length > 0}
+              <h4 class="rec-title">推薦模型</h4>
+              {#each recommendations as rec}
+                <div class="rec-card">
+                  <div class="rec-header">
+                    <span class="rec-category">{rec.category}</span>
+                    <span class="rec-quant">推薦量化: {rec.recommended_quant}</span>
+                  </div>
+                  <p class="rec-desc">{rec.description}</p>
+                  <div class="rec-examples">
+                    {#each rec.examples as ex}
+                      <span class="rec-example">{ex}</span>
+                    {/each}
+                  </div>
+                </div>
+              {/each}
+            {/if}
+          {:else}
+            <p class="loading-text">偵測中...</p>
+          {/if}
+        </section>
+      {:else if activeSection === "engine"}
         <section class="settings-section">
           <h3>推理引擎設定</h3>
           <p class="section-desc">配置 llama.cpp 推理伺服器的運行參數</p>
@@ -127,6 +219,35 @@
               {$engineStatus.running ? "運行中" : "已停止"}
             </span>
           </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <span class="setting-label">llama.cpp 安裝</span>
+              <span class="setting-hint">
+                {#if engineInfo?.installed}
+                  已安裝 ({engineInfo.version}) — {engineInfo.path}
+                {:else}
+                  未安裝。點擊右側按鈕自動下載安裝。
+                {/if}
+              </span>
+            </div>
+            {#if engineInfo?.installed}
+              <span class="status-badge running">已安裝</span>
+            {:else}
+              <button class="btn-install" onclick={handleInstallEngine} disabled={isInstalling}>
+                {isInstalling ? `${installProgress}%` : "安裝"}
+              </button>
+            {/if}
+          </div>
+
+          {#if isInstalling}
+            <div class="install-progress">
+              <div class="install-bar">
+                <div class="install-fill" style="width: {installProgress}%"></div>
+              </div>
+              <span class="install-msg">{installMsg}</span>
+            </div>
+          {/if}
         </section>
       {:else if activeSection === "storage"}
         <section class="settings-section">
@@ -450,5 +571,147 @@
     border-left: 2px solid var(--accent);
     border-bottom: 2px solid var(--accent);
     transform: rotate(-45deg);
+  }
+
+  .hw-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 12px;
+  }
+
+  .hw-card {
+    padding: 14px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .hw-card.nvidia {
+    border-color: #76b900;
+  }
+
+  .hw-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--fg-tertiary);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+
+  .hw-value {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .hw-detail {
+    font-size: 12px;
+    color: var(--fg-secondary);
+  }
+
+  .rec-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin-top: 8px;
+  }
+
+  .rec-card {
+    padding: 12px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .rec-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .rec-category {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .rec-quant {
+    font-size: 11px;
+    color: var(--fg-tertiary);
+    font-family: "JetBrains Mono", monospace;
+  }
+
+  .rec-desc {
+    font-size: 12px;
+    color: var(--fg-secondary);
+  }
+
+  .rec-examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .rec-example {
+    padding: 2px 8px;
+    font-size: 11px;
+    border-radius: 100px;
+    background: var(--bg-surface-hover);
+    color: var(--fg-secondary);
+    font-family: "JetBrains Mono", monospace;
+  }
+
+  .loading-text {
+    font-size: 13px;
+    color: var(--fg-tertiary);
+    font-style: italic;
+  }
+
+  .btn-install {
+    padding: 6px 16px;
+    background: var(--accent);
+    color: white;
+    border-radius: var(--radius-sm);
+    font-size: 13px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .btn-install:hover:not(:disabled) {
+    background: var(--accent-hover);
+  }
+
+  .btn-install:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .install-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .install-bar {
+    height: 4px;
+    background: var(--bg-surface-hover);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .install-fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.3s;
+  }
+
+  .install-msg {
+    font-size: 12px;
+    color: var(--fg-tertiary);
   }
 </style>

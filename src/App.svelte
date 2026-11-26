@@ -3,8 +3,10 @@
   import Sidebar from "./lib/components/Sidebar.svelte";
   import ChatView from "./lib/components/ChatView.svelte";
   import ModelsView from "./lib/components/ModelsView.svelte";
+  import ImageView from "./lib/components/ImageView.svelte";
   import VideoView from "./lib/components/VideoView.svelte";
   import AudioView from "./lib/components/AudioView.svelte";
+  import AgentView from "./lib/components/AgentView.svelte";
   import SettingsView from "./lib/components/SettingsView.svelte";
   import { activeView } from "./lib/stores/navigation";
 </script>
@@ -16,10 +18,14 @@
       <ChatView />
     {:else if $activeView === "models"}
       <ModelsView />
+    {:else if $activeView === "image"}
+      <ImageView />
     {:else if $activeView === "video"}
       <VideoView />
     {:else if $activeView === "audio"}
       <AudioView />
+    {:else if $activeView === "agent"}
+      <AgentView />
     {:else if $activeView === "settings"}
       <SettingsView />
     {/if}
