@@ -68,9 +68,13 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 
 ## 快速開始
 
-### 從 Release 安裝
+### 從 Release 下載（免安裝）
 
-前往 [Releases](https://github.com/astroicers/AnyModel/releases) 下載最新版。
+1. 前往 [Releases](https://github.com/astroicers/AnyModel/releases) 下載 `AnyModel_x.x.x_x64-portable.zip`
+2. 解壓到任意位置
+3. 執行 `AnyModel/anymodel.exe`
+
+不需要安裝程式、不寫註冊表、不汙染系統目錄。所有資料都存在 App 旁邊。
 
 ### 從原始碼建置
 
