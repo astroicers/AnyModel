@@ -1,6 +1,14 @@
-# AnyModel
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/logo.svg">
+    <img alt="AnyModel" src="docs/logo.svg" width="360">
+  </picture>
+</p>
 
-本地 AI 啟動器——離線運行、零資料收集、免安裝即用。
+<p align="center">
+  本地 AI 啟動器——離線運行、零資料收集、免安裝即用。
+</p>
 
 AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、影片生成、音源分離和語音辨識，不需要雲端帳號，不傳送任何資料。
 
