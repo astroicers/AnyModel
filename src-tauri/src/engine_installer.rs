@@ -143,10 +143,14 @@ fn detect_best_variant() -> String {
 fn which_in_path(name: &str) -> Option<String> {
     #[cfg(target_os = "windows")]
     {
-        let out = std::process::Command::new("where")
-            .arg(name)
-            .output()
-            .ok()?;
+        let mut cmd = std::process::Command::new("where");
+        cmd.arg(name);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let out = cmd.output().ok()?;
         if out.status.success() {
             let text = String::from_utf8_lossy(&out.stdout);
             text.lines().next().map(|l| l.trim().to_string())

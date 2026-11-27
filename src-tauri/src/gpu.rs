@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct GpuDevice {
@@ -17,12 +19,14 @@ pub fn detect_gpus() -> Vec<GpuDevice> {
     let nvidia_vram = get_nvidia_vram();
     let nvidia_compute = get_nvidia_compute_cap();
 
-    let output = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"))
-        .args([
+    let mut cmd = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"));
+    cmd.args([
             "-NoProfile", "-Command",
             "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion | ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)|$($_.DriverVersion)\" }"
-        ])
-        .output();
+        ]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output();
 
     if let Ok(out) = output {
         let text = String::from_utf8_lossy(&out.stdout);
@@ -84,9 +88,11 @@ pub fn detect_gpus() -> Vec<GpuDevice> {
 
 #[cfg(target_os = "windows")]
 fn get_nvidia_vram() -> u64 {
-    let output = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"))
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output();
+    let mut cmd = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"));
+    cmd.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output();
     match output {
         Ok(out) => {
             let text = String::from_utf8_lossy(&out.stdout);
@@ -100,10 +106,11 @@ fn get_nvidia_vram() -> u64 {
 
 #[cfg(target_os = "windows")]
 fn get_nvidia_compute_cap() -> Option<String> {
-    let output = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"))
-        .args(["--query-gpu=compute_cap", "--format=csv,noheader"])
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"));
+    cmd.args(["--query-gpu=compute_cap", "--format=csv,noheader"]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output().ok()?;
     if output.status.success() {
         let text = String::from_utf8_lossy(&output.stdout);
         let cap = text.lines().next()?.trim().to_string();

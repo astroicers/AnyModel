@@ -1,4 +1,6 @@
 use serde::Serialize;
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct SystemHardware {
@@ -387,10 +389,11 @@ fn gen_from_major(major: u8) -> u8 {
 
 #[cfg(target_os = "windows")]
 fn get_nvidia_compute_cap() -> Option<String> {
-    let output = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"))
-        .args(["--query-gpu=compute_cap", "--format=csv,noheader"])
-        .output()
-        .ok()?;
+    let mut cmd = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"));
+    cmd.args(["--query-gpu=compute_cap", "--format=csv,noheader"]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output().ok()?;
     if output.status.success() {
         let text = String::from_utf8_lossy(&output.stdout);
         let cap = text.lines().next()?.trim().to_string();
@@ -405,9 +408,11 @@ fn get_nvidia_compute_cap() -> Option<String> {
 
 #[cfg(target_os = "windows")]
 fn get_nvidia_vram() -> u64 {
-    let output = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"))
-        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
-        .output();
+    let mut cmd = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"));
+    cmd.args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output();
     match output {
         Ok(out) => {
             let text = String::from_utf8_lossy(&out.stdout);
@@ -424,12 +429,14 @@ fn detect_gpus_win() -> Vec<GpuInfo> {
     let nvidia_vram = get_nvidia_vram();
     let nvidia_compute = get_nvidia_compute_cap();
 
-    let output = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"))
-        .args([
+    let mut cmd = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"));
+    cmd.args([
             "-NoProfile", "-Command",
             "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion | ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)|$($_.DriverVersion)\" }"
-        ])
-        .output();
+        ]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output();
 
     let mut gpus = Vec::new();
 
@@ -497,12 +504,14 @@ fn detect_gpus_win() -> Vec<GpuInfo> {
 
 #[cfg(target_os = "windows")]
 fn detect_ram_win() -> (u64, u64) {
-    let output = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"))
-        .args([
+    let mut cmd = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"));
+    cmd.args([
             "-NoProfile", "-Command",
             "Get-CimInstance Win32_OperatingSystem | ForEach-Object { \"$($_.TotalVisibleMemorySize)|$($_.FreePhysicalMemory)\" }"
-        ])
-        .output();
+        ]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output();
 
     if let Ok(out) = output {
         let text = String::from_utf8_lossy(&out.stdout);
@@ -540,9 +549,11 @@ fn detect_disk_win() -> f64 {
         "Get-CimInstance Win32_LogicalDisk -Filter \"DeviceID='{drive}:'\" | ForEach-Object {{ $_.FreeSpace }}"
     );
 
-    let output = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"))
-        .args(["-NoProfile", "-Command", &cmd])
-        .output();
+    let mut ps = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"));
+    ps.args(["-NoProfile", "-Command", &cmd]);
+    #[cfg(target_os = "windows")]
+    ps.creation_flags(0x08000000);
+    let output = ps.output();
 
     if let Ok(out) = output {
         let text = String::from_utf8_lossy(&out.stdout);
@@ -556,12 +567,14 @@ fn detect_disk_win() -> f64 {
 
 #[cfg(target_os = "windows")]
 fn detect_cpu_win() -> (String, u32) {
-    let output = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"))
-        .args([
+    let mut cmd = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"));
+    cmd.args([
             "-NoProfile", "-Command",
             "Get-CimInstance Win32_Processor | ForEach-Object { \"$($_.Name)|$($_.NumberOfCores)\" }"
-        ])
-        .output();
+        ]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+    let output = cmd.output();
 
     if let Ok(out) = output {
         let text = String::from_utf8_lossy(&out.stdout);

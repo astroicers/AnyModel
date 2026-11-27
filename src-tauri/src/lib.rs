@@ -367,9 +367,14 @@ fn generate_lan_token() -> String {
 fn get_local_ip() -> String {
     #[cfg(target_os = "windows")]
     {
-        let output = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"))
-            .args(["-Command", "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.PrefixOrigin -eq 'Dhcp' } | Select-Object -First 1).IPAddress"])
-            .output();
+        let mut cmd = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"));
+        cmd.args(["-Command", "(Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.InterfaceAlias -notlike '*Loopback*' -and $_.PrefixOrigin -eq 'Dhcp' } | Select-Object -First 1).IPAddress"]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+        let output = cmd.output();
         if let Ok(out) = output {
             let ip = String::from_utf8_lossy(&out.stdout).trim().to_string();
             if !ip.is_empty() && ip.contains('.') {
