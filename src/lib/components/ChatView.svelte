@@ -6,6 +6,8 @@
     deleteConversation, pushMessage, updateLastMessage,
     type ChatMessage,
   } from "../stores/chat";
+  import { downloadedModels } from "../stores/models";
+  import { activeView } from "../stores/navigation";
   import Icon from "./Icon.svelte";
   import * as api from "../api";
   import { buildChatRequest } from "../chat/request";
@@ -21,6 +23,15 @@
   let showHistory = $state(false);
   let messagesContainer: HTMLElement;
   const tauriAvailable = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
+
+  let engineInstalled = $state<boolean | null>(null);
+  const hasModels = $derived($downloadedModels.length > 0);
+
+  $effect(() => {
+    if (tauriAvailable) {
+      api.checkEngine().then(info => { engineInstalled = info.installed; }).catch(() => {});
+    }
+  });
 
   $effect(() => { ensureConversation(); });
 
@@ -49,7 +60,7 @@
     if (tauriAvailable && !$isEngineRunning) {
       pushMessage({
         role: "assistant",
-        content: "引擎尚未啟動。請先在「模型」頁面選擇並啟動一個模型。",
+        content: "引擎尚未啟動，無法生成回覆。\n\n請到「模型」頁面選擇一個模型並啟動引擎，就能開始對話了。",
       });
       return;
     }
@@ -272,12 +283,66 @@
       <div class="empty-state">
         <div class="empty-icon"><Icon name="robot" size={48} /></div>
         <h2>歡迎使用 AnyModel</h2>
-        <p>選擇一個本地模型開始對話，你的資料永遠不會離開這台電腦。</p>
-        <div class="feature-chips">
-          <span class="chip">完全離線</span>
-          <span class="chip">零資料回傳</span>
-          <span class="chip">開源透明</span>
-        </div>
+        <p>你的資料永遠不會離開這台電腦。</p>
+
+        {#if tauriAvailable && engineInstalled === false}
+          <div class="onboarding-card">
+            <div class="onboarding-step">
+              <span class="step-num">1</span>
+              <span class="step-text">安裝推理引擎</span>
+              <button class="step-action" onclick={() => activeView.set("settings")}>前往設定</button>
+            </div>
+            <div class="onboarding-step dimmed">
+              <span class="step-num">2</span>
+              <span class="step-text">下載模型</span>
+            </div>
+            <div class="onboarding-step dimmed">
+              <span class="step-num">3</span>
+              <span class="step-text">開始對話</span>
+            </div>
+          </div>
+        {:else if tauriAvailable && !hasModels}
+          <div class="onboarding-card">
+            <div class="onboarding-step done">
+              <span class="step-check">✓</span>
+              <span class="step-text">引擎已就緒</span>
+            </div>
+            <div class="onboarding-step">
+              <span class="step-num">2</span>
+              <span class="step-text">下載一個模型</span>
+              <button class="step-action" onclick={() => activeView.set("models")}>前往模型</button>
+            </div>
+            <div class="onboarding-step dimmed">
+              <span class="step-num">3</span>
+              <span class="step-text">開始對話</span>
+            </div>
+          </div>
+        {:else if tauriAvailable && !$isEngineRunning}
+          <div class="onboarding-card">
+            <div class="onboarding-step done">
+              <span class="step-check">✓</span>
+              <span class="step-text">引擎已就緒</span>
+            </div>
+            <div class="onboarding-step done">
+              <span class="step-check">✓</span>
+              <span class="step-text">模型已下載</span>
+            </div>
+            <div class="onboarding-step">
+              <span class="step-num">3</span>
+              <span class="step-text">啟動模型開始對話</span>
+              <button class="step-action" onclick={() => activeView.set("models")}>啟動模型</button>
+            </div>
+          </div>
+          {#if $engineFailure}
+            <p class="engine-fail-hint">{$engineFailure}</p>
+          {/if}
+        {:else}
+          <div class="feature-chips">
+            <span class="chip">完全離線</span>
+            <span class="chip">零資料回傳</span>
+            <span class="chip">開源透明</span>
+          </div>
+        {/if}
       </div>
     {:else}
       {#each messages as msg, i}
@@ -562,6 +627,89 @@
     color: var(--fg-secondary);
     max-width: 400px;
     line-height: 1.6;
+  }
+
+  .onboarding-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    margin-top: 16px;
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 4px 0;
+    width: 100%;
+    max-width: 360px;
+  }
+
+  .onboarding-step {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    font-size: 14px;
+    color: var(--fg);
+  }
+
+  .onboarding-step.dimmed {
+    opacity: 0.4;
+  }
+
+  .onboarding-step.done {
+    opacity: 0.6;
+  }
+
+  .step-num {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: white;
+    font-size: 12px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .step-check {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #22c55e;
+    color: white;
+    font-size: 13px;
+    font-weight: 600;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .step-text {
+    flex: 1;
+    font-weight: 500;
+  }
+
+  .step-action {
+    padding: 5px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--accent);
+    color: white;
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .step-action:hover {
+    background: var(--accent-hover);
+  }
+
+  .engine-fail-hint {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #ef4444;
   }
 
   .feature-chips {

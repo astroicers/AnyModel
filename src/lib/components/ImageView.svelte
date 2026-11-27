@@ -21,6 +21,13 @@
   let progressMsg = $state("");
   let generatedImages = $state<string[]>([]);
   let error = $state("");
+  let outputDir = $state("");
+
+  $effect(() => {
+    if (typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__) {
+      api.getDataPaths().then(p => { outputDir = p.data_root + "\\Pictures"; }).catch(() => {});
+    }
+  });
 
   const presets = [
     { label: "1:1 (512)", w: 512, h: 512 },
@@ -75,9 +82,7 @@
   }
 
   function getOutputDir(): string {
-    const home = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__
-      ? "C:\\Users\\USER\\Pictures\\AnyModel"
-      : "/tmp";
+    const home = outputDir || "/tmp";
     return home;
   }
 

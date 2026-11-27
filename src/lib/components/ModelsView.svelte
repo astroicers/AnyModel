@@ -329,9 +329,10 @@
         <div class="empty-state">
           <div class="empty-icon"><Icon name="package" size={48} /></div>
           <h3>尚無模型</h3>
-          <p>從 HuggingFace 下載或匯入本地 GGUF 模型</p>
+          <p>下載一個模型就能開始使用 AnyModel</p>
           <div class="empty-actions">
-            <button class="btn-primary" onclick={() => (activeTab = "huggingface")}>搜尋 HuggingFace</button>
+            <button class="btn-primary" onclick={() => (activeTab = "recommended")}>查看推薦模型</button>
+            <button class="btn-outline" onclick={() => (activeTab = "huggingface")}>搜尋 HuggingFace</button>
             <button class="btn-outline" onclick={() => (activeTab = "local")}>匯入本地檔案</button>
           </div>
         </div>
@@ -369,13 +370,18 @@
                   <button class="btn-sm btn-danger" onclick={(e) => { e.stopPropagation(); stopEngine(); }}>
                     停止引擎
                   </button>
-                {:else if model.downloaded}
+                {/if}
+                {#if model.downloaded && !($activeModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-accent" disabled={engineStarting} onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
                     {engineStarting ? "啟動中..." : "啟動"}
                   </button>
+                {/if}
+                {#if model.downloaded && !($activeModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-ablate" disabled={$ablationRunning} onclick={(e) => { e.stopPropagation(); showAblationPanel(model); }}>
-                    去審查
+                    解除限制
                   </button>
+                {/if}
+                {#if model.downloaded && !($activeModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-delete" onclick={(e) => { e.stopPropagation(); deleteModel(model); }}>
                     {deleteConfirm === model.id ? "確認刪除？" : "刪除"}
                   </button>
@@ -385,7 +391,7 @@
               {#if $ablation.targetPath && $ablation.targetPath === model.path}
                 <div class="ablation-inline" onclick={(e) => e.stopPropagation()}>
                   <div class="ablation-header">
-                    <strong>去審查（Ablation）</strong>
+                    <strong>解除限制（Ablation）</strong>
                     <button class="ablation-close" disabled={$ablationRunning} onclick={(e) => { e.stopPropagation(); closeAblationPanel(); }}>✕</button>
                   </div>
                   <p class="ablation-desc">使用 heretic 移除 HuggingFace 模型的內建審查限制</p>
@@ -403,7 +409,7 @@
                         開始
                       </button>
                     </div>
-                    <p class="ablation-hint">需要原始 HuggingFace 模型 ID（非 GGUF），heretic 會下載並執行去審查</p>
+                    <p class="ablation-hint">需要原始 HuggingFace 模型 ID（非 GGUF），heretic 會下載並解除審查限制</p>
                   {:else if $ablation.status === "done"}
                     <div class="ablation-result success">
                       <span class="ablation-icon">✓</span>

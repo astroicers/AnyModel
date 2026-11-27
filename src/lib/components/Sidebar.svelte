@@ -4,13 +4,19 @@
   import { activeModel } from "../stores/models";
   import Icon, { type IconName } from "./Icon.svelte";
 
-  const navItems: { id: ViewId; label: string; icon: IconName }[] = [
+  const mainNav: { id: ViewId; label: string; icon: IconName }[] = [
     { id: "chat", label: "對話", icon: "chat" },
     { id: "models", label: "模型", icon: "brain" },
+  ];
+
+  const toolsNav: { id: ViewId; label: string; icon: IconName }[] = [
     { id: "image", label: "畫圖", icon: "image" },
     { id: "video", label: "影片", icon: "video" },
     { id: "audio", label: "音訊", icon: "music" },
     { id: "agent", label: "Agent", icon: "robot" },
+  ];
+
+  const bottomNav: { id: ViewId; label: string; icon: IconName }[] = [
     { id: "settings", label: "設定", icon: "settings" },
   ];
 
@@ -26,7 +32,35 @@
   </div>
 
   <nav class="sidebar-nav">
-    {#each navItems as item}
+    {#each mainNav as item}
+      <button
+        class="nav-item"
+        class:active={$activeView === item.id}
+        onclick={() => navigate(item.id)}
+      >
+        <span class="nav-icon"><Icon name={item.icon} size={18} /></span>
+        <span class="nav-label">{item.label}</span>
+      </button>
+    {/each}
+
+    <div class="nav-divider">
+      <span class="nav-divider-label">工具</span>
+    </div>
+
+    {#each toolsNav as item}
+      <button
+        class="nav-item"
+        class:active={$activeView === item.id}
+        onclick={() => navigate(item.id)}
+      >
+        <span class="nav-icon"><Icon name={item.icon} size={18} /></span>
+        <span class="nav-label">{item.label}</span>
+      </button>
+    {/each}
+
+    <div class="nav-spacer"></div>
+
+    {#each bottomNav as item}
       <button
         class="nav-item"
         class:active={$activeView === item.id}
@@ -39,16 +73,17 @@
   </nav>
 
   <div class="sidebar-footer">
-    <div class="status-indicator">
+    <button class="status-btn" onclick={() => navigate($isEngineRunning ? "chat" : "models")}>
       <span class="status-dot" class:online={$isEngineRunning} class:offline={!$isEngineRunning}></span>
-      <span class="status-text">
+      <span class="status-label">
         {#if $isEngineRunning}
-          {$engineStatus.model ?? "運行中"}
+          <span class="status-model">{$engineStatus.model ?? "運行中"}</span>
         {:else}
-          引擎未啟動
+          <span class="status-off">未啟動</span>
+          <span class="status-hint">點擊啟動模型</span>
         {/if}
       </span>
-    </div>
+    </button>
   </div>
 </aside>
 
@@ -90,6 +125,23 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
+    overflow-y: auto;
+  }
+
+  .nav-divider {
+    padding: 12px 12px 4px;
+  }
+
+  .nav-divider-label {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--fg-tertiary);
+  }
+
+  .nav-spacer {
+    flex: 1;
   }
 
   .nav-item {
@@ -126,14 +178,23 @@
   }
 
   .sidebar-footer {
-    padding: 12px 16px;
+    padding: 8px;
     border-top: 1px solid var(--border-subtle);
   }
 
-  .status-indicator {
+  .status-btn {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    text-align: left;
+    transition: background var(--transition);
+  }
+
+  .status-btn:hover {
+    background: var(--bg-surface-hover);
   }
 
   .status-dot {
@@ -149,10 +210,31 @@
 
   .status-dot.online {
     background: #22c55e;
+    box-shadow: 0 0 6px #22c55e80;
   }
 
-  .status-text {
+  .status-label {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .status-model {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fg-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .status-off {
     font-size: 12px;
     color: var(--fg-tertiary);
+  }
+
+  .status-hint {
+    font-size: 10px;
+    color: var(--accent);
   }
 </style>

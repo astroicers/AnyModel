@@ -10,36 +10,61 @@
   import SettingsView from "./lib/components/SettingsView.svelte";
   import PrereqBanner from "./lib/components/PrereqBanner.svelte";
   import { activeView } from "./lib/stores/navigation";
-  import { initHardware } from "./lib/stores/hardware";
-  import { initPython } from "./lib/stores/python";
+  import { initHardware, hardwareLoading } from "./lib/stores/hardware";
+  import { initPython, pythonLoading } from "./lib/stores/python";
   import { watchEngine } from "./lib/stores/engine";
 
   initHardware();
   initPython();
   watchEngine();
+
+  let timedOut = $state(false);
+  let appLoading = $derived($hardwareLoading || $pythonLoading);
+
+  $effect(() => {
+    if (!appLoading) return;
+    const timer = setTimeout(() => { timedOut = true; }, 15000);
+    return () => clearTimeout(timer);
+  });
 </script>
 
-<div class="app-layout">
-  <Sidebar />
-  <main class="main-content">
-    <PrereqBanner />
-    {#if $activeView === "chat"}
-      <ChatView />
-    {:else if $activeView === "models"}
-      <ModelsView />
-    {:else if $activeView === "image"}
-      <ImageView />
-    {:else if $activeView === "video"}
-      <VideoView />
-    {:else if $activeView === "audio"}
-      <AudioView />
-    {:else if $activeView === "agent"}
-      <AgentView />
-    {:else if $activeView === "settings"}
-      <SettingsView />
-    {/if}
-  </main>
-</div>
+{#if appLoading && !timedOut}
+  <div class="loading-screen">
+    <div class="loading-content">
+      <div class="loading-logo">
+        <svg viewBox="0 0 256 256" width="64" height="64">
+          <rect width="256" height="256" rx="56" fill="#2B7A78"/>
+          <path fill-rule="evenodd" transform="translate(128 134) scale(0.72) translate(-128 -130.5)" d="M20 38H60L91.18 92H164.82L196 38H236L128.0 225.06ZM110.81 126H145.19L128.0 155.78Z" fill="#FFFFFF"/>
+        </svg>
+      </div>
+      <div class="loading-spinner"></div>
+      <p class="loading-text">正在初始化系統環境...</p>
+      <p class="loading-hint">偵測硬體與 Python 環境中</p>
+    </div>
+  </div>
+{:else}
+  <div class="app-layout">
+    <Sidebar />
+    <main class="main-content">
+      <PrereqBanner />
+      {#if $activeView === "chat"}
+        <ChatView />
+      {:else if $activeView === "models"}
+        <ModelsView />
+      {:else if $activeView === "image"}
+        <ImageView />
+      {:else if $activeView === "video"}
+        <VideoView />
+      {:else if $activeView === "audio"}
+        <AudioView />
+      {:else if $activeView === "agent"}
+        <AgentView />
+      {:else if $activeView === "settings"}
+        <SettingsView />
+      {/if}
+    </main>
+  </div>
+{/if}
 
 <style>
   .app-layout {
@@ -54,5 +79,48 @@
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .loading-screen {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    background: var(--bg);
+  }
+
+  .loading-content {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+  }
+
+  .loading-logo {
+    margin-bottom: 8px;
+  }
+
+  .loading-spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  .loading-text {
+    font-size: 16px;
+    font-weight: 500;
+    color: var(--fg);
+  }
+
+  .loading-hint {
+    font-size: 13px;
+    color: var(--fg-tertiary);
+  }
+
+  @keyframes spin {
+    to { transform: rotate(360deg); }
   }
 </style>
