@@ -72,11 +72,12 @@ fn scan_models(state: State<AppState>) -> Result<ModelManifest, String> {
 
 #[tauri::command]
 fn set_models_dir(state: State<AppState>, path: String) -> Result<(), String> {
-    let p = validate_user_path(&path)?;
+    let p = PathBuf::from(&path);
     if !p.exists() {
         std::fs::create_dir_all(&p).map_err(|e| format!("Cannot create directory: {e}"))?;
     }
-    *state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))? = p;
+    let validated = validate_user_path(&path)?;
+    *state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))? = validated;
     Ok(())
 }
 

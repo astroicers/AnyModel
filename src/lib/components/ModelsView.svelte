@@ -88,7 +88,7 @@
       try {
         const port = $savedPort;
         const layers = $savedGpuLayers;
-        const gpuLayers = layers === -1 || layers === 0
+        const gpuLayers = layers <= 0
           ? await api.calculateGpuLayers(model.size)
           : layers;
         const host = $lanMode ? "0.0.0.0" : undefined;
