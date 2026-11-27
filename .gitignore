@@ -8,3 +8,5 @@ target/
 *.png
 !src-tauri/icons/*.png
 !public/*.png
+dev-log.txt
+vite-log*.txt
