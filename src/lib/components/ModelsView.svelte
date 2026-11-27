@@ -1,16 +1,16 @@
 <script lang="ts">
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
-  import { engineStatus, lanMode, lanToken } from "../stores/engine";
+  import { engineStatus, engineFailure, lanMode, lanToken } from "../stores/engine";
+  import { gpuStore, recommendationsStore, hardwareLoading } from "../stores/hardware";
   import { open } from "@tauri-apps/plugin-dialog";
   import { listen } from "@tauri-apps/api/event";
+  import { ablation, ablationRunning, openAblationPanel, closeAblationPanel, startAblation as runAblation } from "../stores/ablation";
   import * as api from "../api";
   import Icon from "./Icon.svelte";
   import type { ModelInfo } from "../types/model";
 
   let searchQuery = $state("");
   let activeTab = $state<"installed" | "huggingface" | "recommended" | "local">("installed");
-  let gpuInfo = $state<{ name: string; vram_mb: number }[]>([]);
-  let recommendations = $state<api.ModelRecommendation[]>([]);
 
   // Local add
   let localPath = $state("");
@@ -25,7 +25,7 @@
   // Download tracking
   let downloading = $state<Record<string, { downloaded: number; total: number }>>({});
 
-  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
+  const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
 
   const filteredModels = $derived(
     $models.filter(
@@ -35,29 +35,34 @@
     ),
   );
 
+  function refreshModels() {
+    return api.scanModels().then((manifest) => {
+      models.set(manifest.models.map((m) => ({
+        ...m,
+        quantization: inferQuantization(m.filename),
+        family: inferFamily(m.filename),
+        parameters: "—",
+        downloaded: true,
+      })));
+    });
+  }
+
   $effect(() => {
     if (isTauri) {
-      api.detectGpu().then((gpus) => { gpuInfo = gpus; });
-      api.recommendModels().then((r) => { recommendations = r; });
-      api.scanModels().then((manifest) => {
-        models.set(manifest.models.map((m) => ({
-          ...m,
-          quantization: inferQuantization(m.filename),
-          family: inferFamily(m.filename),
-          parameters: "—",
-          downloaded: true,
-        })));
-      });
+      refreshModels();
 
-      listen<{ filename: string; downloaded: number; total: number }>("download-progress", (e) => {
+      const unlisten = listen<{ filename: string; downloaded: number; total: number }>("download-progress", (e) => {
         downloading = { ...downloading, [e.payload.filename]: { downloaded: e.payload.downloaded, total: e.payload.total } };
       });
+      return () => {
+        unlisten.then((f) => f()).catch(() => {});
+      };
     }
   });
 
   function inferQuantization(filename: string): string {
-    const match = filename.match(/[_-](q[248][_a-z0-9]*)/i);
-    return match ? match[1].toUpperCase() : "FP16";
+    const match = filename.match(/[_.-](i?q[1-8](?:_[a-z0-9]+)*|bf16|f16|f32)(?=[._-]|$)/i);
+    return match ? match[1].toUpperCase() : "未知";
   }
 
   function inferFamily(filename: string): string {
@@ -76,19 +81,24 @@
   }
 
   async function startEngine(model: ModelInfo) {
+    engineError = "";
+    engineStarting = true;
     if (isTauri && model.path) {
       try {
         const autoLayers = await api.calculateGpuLayers(model.size);
         const host = $lanMode ? "0.0.0.0" : undefined;
         const apiKey = $lanMode ? $lanToken : undefined;
+        engineFailure.set("");
         await api.startEngine(model.path, autoLayers, 7860, host, apiKey);
         engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: autoLayers });
-      } catch (e) {
-        console.error("Failed to start engine:", e);
+      } catch (e: any) {
+        engineStatus.update((v) => ({ ...v, running: false }));
+        engineError = `引擎啟動失敗：${String(e)}`;
       }
     } else {
       engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: -1 });
     }
+    engineStarting = false;
   }
 
   async function stopEngine() {
@@ -96,6 +106,43 @@
       try { await api.stopEngine(); } catch {}
     }
     engineStatus.set({ running: false, port: 7860, gpuLayers: -1 });
+  }
+
+  let engineError = $state("");
+  let engineStarting = $state(false);
+  let deleteConfirm = $state<string | null>(null);
+
+  // Ablation (heretic)
+  let ablationHfId = $state("");
+
+  async function deleteModel(model: ModelInfo) {
+    if (deleteConfirm !== model.id) {
+      deleteConfirm = model.id;
+      setTimeout(() => { deleteConfirm = null; }, 3000);
+      return;
+    }
+    if (!isTauri || !model.path) return;
+    try {
+      await api.deleteModel(model.path);
+      models.update((list) => list.filter((m) => m.id !== model.id));
+      if ($activeModelId === model.id) activeModelId.set("");
+      deleteConfirm = null;
+    } catch (e) {
+      console.error("Delete failed:", e);
+      deleteConfirm = null;
+    }
+  }
+
+  function showAblationPanel(model: ModelInfo) {
+    if (!model.path) return;
+    ablationHfId = "";
+    openAblationPanel(model.path);
+  }
+
+  function startAblation() {
+    const hfId = ablationHfId.trim();
+    if (!hfId) return;
+    runAblation(hfId, refreshModels);
   }
 
   async function pickLocalFile() {
@@ -204,9 +251,9 @@
     <div class="header-left">
       <h2>模型管理</h2>
       <span class="model-count">{$downloadedModels.length} 個已下載</span>
-      {#if gpuInfo.length > 0 && gpuInfo[0].name !== "No GPU detected"}
-        <span class="gpu-badge" title={gpuInfo[0].name}>
-          <Icon name="gpu" size={14} /> {gpuInfo[0].name} ({gpuInfo[0].vram_mb} MB)
+      {#if $gpuStore.length > 0 && $gpuStore[0].name !== "No GPU detected"}
+        <span class="gpu-badge" title={$gpuStore[0].name}>
+          <Icon name="gpu" size={14} /> {$gpuStore[0].name} ({$gpuStore[0].vram_mb} MB)
         </span>
       {/if}
     </div>
@@ -230,9 +277,14 @@
   <div class="tab-content">
     {#if activeTab === "recommended"}
       <div class="rec-container">
-        {#if recommendations.length > 0}
+        {#if $hardwareLoading}
+          <div class="rec-loading">
+            <div class="rec-spinner"></div>
+            <p>正在偵測硬體規格...</p>
+          </div>
+        {:else if $recommendationsStore.length > 0}
           <p class="rec-intro">依據您的硬體規格，以下模型最適合您的系統。點擊搜尋按鈕可直接在 HuggingFace 下載。</p>
-          {#each recommendations as rec}
+          {#each $recommendationsStore as rec}
             <div class="rec-card">
               <div class="rec-card-header">
                 <span class="rec-category">{rec.category}</span>
@@ -240,16 +292,21 @@
               </div>
               <p class="rec-desc">{rec.description}</p>
               <div class="rec-queries">
-                {#each rec.hf_queries as q}
-                  <button class="rec-search-btn" onclick={() => { hfQuery = q; activeTab = "huggingface"; searchHuggingFace(); }}>
-                    {q}
-                  </button>
+                {#each rec.hf_queries as q, i}
+                  <div class="rec-query-item">
+                    <button class="rec-search-btn" onclick={() => { hfQuery = q; activeTab = "huggingface"; searchHuggingFace(); }}>
+                      {q}
+                    </button>
+                    {#if rec.origins?.[i]}
+                      <span class="rec-origin">{rec.origins[i]}</span>
+                    {/if}
+                  </div>
                 {/each}
               </div>
             </div>
           {/each}
         {:else}
-          <p class="loading-text">偵測硬體中...</p>
+          <p class="loading-text">無法偵測硬體，請確認系統環境。</p>
         {/if}
       </div>
 
@@ -272,13 +329,20 @@
           </div>
         </div>
       {:else}
+        {#if engineError || $engineFailure}
+          <div class="engine-error">
+            <span class="ablation-icon" style="color: #ef9a9a;">⚠</span>
+            <span class="engine-error-text">{engineError || $engineFailure}</span>
+            <button class="dismiss-btn" onclick={() => { engineError = ""; engineFailure.set(""); }}>✕</button>
+          </div>
+        {/if}
         <div class="model-grid">
           {#each filteredModels as model}
             <div
               class="model-card"
               class:active={$activeModelId === model.id}
               class:disabled={!model.downloaded}
-              onclick={() => selectModel(model)}
+              onclick={(e: MouseEvent) => { if ((e.target as HTMLElement).closest('button')) return; selectModel(model); }}
               role="button"
               tabindex="0"
               onkeydown={(e) => { if (e.key === 'Enter') selectModel(model); }}
@@ -287,7 +351,7 @@
                 <span class="model-family">{model.family}</span>
                 <span class="model-quant">{model.quantization}</span>
               </div>
-              <h3 class="model-name">{model.name}</h3>
+              <h3 class="model-name" title={model.name}>{model.name}</h3>
               <div class="model-meta">
                 <span>{model.parameters} params</span>
                 <span>{formatBytes(model.size)}</span>
@@ -299,15 +363,68 @@
                     停止引擎
                   </button>
                 {:else if model.downloaded}
-                  <button class="btn-sm btn-accent" onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
-                    啟動
+                  <button class="btn-sm btn-accent" disabled={engineStarting} onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
+                    {engineStarting ? "啟動中..." : "啟動"}
+                  </button>
+                  <button class="btn-sm btn-ablate" disabled={$ablationRunning} onclick={(e) => { e.stopPropagation(); showAblationPanel(model); }}>
+                    去審查
+                  </button>
+                  <button class="btn-sm btn-delete" onclick={(e) => { e.stopPropagation(); deleteModel(model); }}>
+                    {deleteConfirm === model.id ? "確認刪除？" : "刪除"}
                   </button>
                 {/if}
               </div>
+
+              {#if $ablation.targetPath && $ablation.targetPath === model.path}
+                <div class="ablation-inline" onclick={(e) => e.stopPropagation()}>
+                  <div class="ablation-header">
+                    <strong>去審查（Ablation）</strong>
+                    <button class="ablation-close" disabled={$ablationRunning} onclick={(e) => { e.stopPropagation(); closeAblationPanel(); }}>✕</button>
+                  </div>
+                  <p class="ablation-desc">使用 heretic 移除 HuggingFace 模型的內建審查限制</p>
+
+                  {#if $ablation.status === "idle"}
+                    <div class="ablation-input-row">
+                      <input
+                        type="text"
+                        class="ablation-hf-input"
+                        placeholder="HuggingFace 模型 ID，如 openlm-research/open_llama_3b_v2"
+                        bind:value={ablationHfId}
+                        onkeydown={(e: KeyboardEvent) => { if (e.key === "Enter") startAblation(); }}
+                      />
+                      <button class="btn-sm btn-accent" disabled={!ablationHfId.trim()} onclick={() => startAblation()}>
+                        開始
+                      </button>
+                    </div>
+                    <p class="ablation-hint">需要原始 HuggingFace 模型 ID（非 GGUF），heretic 會下載並執行去審查</p>
+                  {:else if $ablation.status === "done"}
+                    <div class="ablation-result success">
+                      <span class="ablation-icon">✓</span>
+                      <span>{$ablation.message}</span>
+                    </div>
+                  {:else if $ablation.status === "warning"}
+                    <div class="ablation-result warning">
+                      <span class="ablation-icon">⚠</span>
+                      <span class="ablation-text">{$ablation.message}</span>
+                    </div>
+                  {:else if $ablation.status === "error"}
+                    <div class="ablation-result error">
+                      <span class="ablation-icon">✕</span>
+                      <span class="ablation-text">{$ablation.error}</span>
+                    </div>
+                  {:else}
+                    <div class="ablation-progress">
+                      <div class="ablation-spinner"></div>
+                      <span>{$ablation.message || "處理中..."}</span>
+                    </div>
+                  {/if}
+                </div>
+              {/if}
             </div>
           {/each}
         </div>
       {/if}
+
 
     {:else if activeTab === "huggingface"}
       <div class="hf-search-bar">
@@ -394,9 +511,36 @@
       </div>
     {/if}
   </div>
+
 </div>
 
 <style>
+  .engine-error-text {
+    flex: 1;
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .engine-error {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 12px 24px 0;
+    padding: 10px 14px;
+    background: #451a1a;
+    border: 1px solid #7f1d1d;
+    border-radius: var(--radius-sm);
+    color: #fca5a5;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .dismiss-btn {
+    background: none; border: none; color: #fca5a5; cursor: pointer;
+    font-size: 14px; padding: 0 4px; opacity: 0.7;
+  }
+  .dismiss-btn:hover { opacity: 1; }
+
   .models-page {
     flex: 1;
     display: flex;
@@ -567,10 +711,19 @@
     font-family: "JetBrains Mono", monospace;
   }
 
+  /* Fixed two-line block so the action row lines up across cards. */
   .model-name {
     font-size: 15px;
     font-weight: 600;
     color: var(--fg);
+    line-height: 1.4;
+    min-height: 2.8em;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
   }
 
   .model-meta {
@@ -894,6 +1047,22 @@
     background: var(--bg-surface-hover);
   }
 
+  .btn-delete {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--fg-tertiary);
+    border-radius: var(--radius-sm);
+    font-size: 12px;
+    padding: 4px 10px;
+    transition: all var(--transition);
+  }
+
+  .btn-delete:hover {
+    background: #dc262622;
+    border-color: #dc2626;
+    color: #dc2626;
+  }
+
   .rec-container {
     padding: 16px 24px;
     display: flex;
@@ -942,9 +1111,15 @@
 
   .rec-queries {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    flex-direction: column;
+    gap: 8px;
     margin-top: 4px;
+  }
+
+  .rec-query-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
   }
 
   .rec-search-btn {
@@ -961,10 +1136,168 @@
     background: var(--accent-hover);
   }
 
+  .rec-origin {
+    font-size: 11px;
+    color: var(--fg-tertiary);
+    white-space: nowrap;
+  }
+
   .loading-text {
     font-size: 13px;
     color: var(--fg-tertiary);
     font-style: italic;
     padding: 24px;
+  }
+
+  .rec-loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding: 60px 24px;
+    color: var(--fg-secondary);
+  }
+
+  .rec-loading p {
+    font-size: 14px;
+  }
+
+  .rec-spinner {
+    width: 32px;
+    height: 32px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: rec-spin 0.8s linear infinite;
+  }
+
+  @keyframes rec-spin {
+    to { transform: rotate(360deg); }
+  }
+
+  /* Ablation button */
+  .btn-ablate {
+    background: rgba(171, 71, 188, 0.15);
+    color: #ce93d8;
+    border: 1px solid rgba(171, 71, 188, 0.3);
+  }
+  .btn-ablate:hover {
+    background: rgba(171, 71, 188, 0.25);
+  }
+
+  /* Inline ablation panel */
+  .ablation-inline {
+    margin-top: 8px;
+    padding: 12px 16px;
+    background: rgba(206, 147, 216, 0.08);
+    border: 1px solid rgba(206, 147, 216, 0.25);
+    border-radius: 8px;
+  }
+
+  .ablation-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    color: #ce93d8;
+    font-size: 14px;
+  }
+
+  .ablation-close {
+    background: none;
+    border: none;
+    color: var(--fg-secondary);
+    cursor: pointer;
+    font-size: 18px;
+    padding: 8px 12px;
+    border-radius: 4px;
+    line-height: 1;
+  }
+
+  .ablation-close:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  .ablation-desc {
+    font-size: 12px;
+    color: var(--fg-secondary);
+    margin: 0 0 8px 0;
+  }
+
+  .ablation-input-row {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .ablation-hf-input {
+    flex: 1;
+    padding: 6px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border, #333);
+    background: var(--bg-card, #1e1e1e);
+    color: var(--fg, #eee);
+    font-size: 13px;
+    outline: none;
+  }
+
+  .ablation-hf-input:focus {
+    border-color: #ce93d8;
+  }
+
+  .ablation-hint {
+    font-size: 11px;
+    color: var(--fg-secondary);
+    margin: 0;
+    opacity: 0.7;
+  }
+
+  .ablation-progress {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 0;
+    color: var(--fg-secondary);
+    font-size: 14px;
+  }
+
+  .ablation-spinner {
+    width: 24px;
+    height: 24px;
+    border: 3px solid var(--border, #333);
+    border-top-color: #ce93d8;
+    border-radius: 50%;
+    animation: rec-spin 0.8s linear infinite;
+    flex-shrink: 0;
+  }
+
+  .ablation-result {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 8px;
+    font-size: 14px;
+  }
+
+  .ablation-result.success {
+    background: rgba(76, 175, 80, 0.12);
+    color: #81c784;
+  }
+
+  .ablation-result.error {
+    background: rgba(244, 67, 54, 0.12);
+    color: #ef9a9a;
+  }
+
+  .ablation-result.warning {
+    background: rgba(245, 158, 11, 0.12);
+    color: #fbbf24;
+  }
+
+  .ablation-text {
+    min-width: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
   }
 </style>

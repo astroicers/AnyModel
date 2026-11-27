@@ -1,22 +1,38 @@
 <script lang="ts">
-  import { engineStatus, isEngineRunning, thinkingMode, lanMode, lanToken } from "../stores/engine";
+  import { engineStatus, engineFailure, isEngineRunning, thinkingMode, lanMode, lanToken } from "../stores/engine";
+  import {
+    conversations, activeConversation, activeConversationId,
+    ensureConversation, createConversation, switchConversation,
+    deleteConversation, pushMessage, updateLastMessage,
+    type ChatMessage,
+  } from "../stores/chat";
   import Icon from "./Icon.svelte";
+  import * as api from "../api";
+  import { buildChatRequest } from "../chat/request";
+  import { LoopGuard, trimLoop } from "../chat/repetition";
 
-  interface ChatMessage {
-    role: "user" | "assistant";
-    content: string;
-    thinking?: string;
-    tokenCount?: number;
-    tokensPerSec?: number;
-    duration?: number;
-  }
+  const LOOP_NOTICE = "（模型陷入重複，已自動停止。可以重新提問，或換用較大的模型。）";
 
   let showThinking = $state<Record<number, boolean>>({});
 
   let inputValue = $state("");
-  let messages = $state<ChatMessage[]>([]);
   let isStreaming = $state(false);
   let abortController: AbortController | null = null;
+  let showHistory = $state(false);
+  let messagesContainer: HTMLElement;
+  const tauriAvailable = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
+
+  $effect(() => { ensureConversation(); });
+
+  const messages = $derived($activeConversation?.messages ?? []);
+
+  $effect(() => {
+    if (messages.length > 0 && messagesContainer) {
+      requestAnimationFrame(() => {
+        messagesContainer.scrollTop = messagesContainer.scrollHeight;
+      });
+    }
+  });
 
   function getApiBase(): string {
     return `http://127.0.0.1:${$engineStatus.port || 7860}/v1`;
@@ -27,24 +43,28 @@
     if (!inputValue.trim() || isStreaming) return;
 
     const userMsg = inputValue.trim();
-    messages.push({ role: "user", content: userMsg });
+    pushMessage({ role: "user", content: userMsg });
     inputValue = "";
 
-    if (!$isEngineRunning) {
-      messages.push({
+    if (tauriAvailable && !$isEngineRunning) {
+      pushMessage({
         role: "assistant",
         content: "引擎尚未啟動。請先在「模型」頁面選擇並啟動一個模型。",
       });
       return;
     }
 
-    messages.push({ role: "assistant", content: "" });
-    const assistantIdx = messages.length - 1;
+    pushMessage({ role: "assistant", content: "" });
     isStreaming = true;
     abortController = new AbortController();
 
     const startTime = performance.now();
     let tokenCount = 0;
+    // One guard per stream; reasoning is watched too, since a loop there is
+    // invisible and would run until max_tokens.
+    const contentGuard = new LoopGuard();
+    const reasoningGuard = new LoopGuard();
+    let loopStopped = false;
 
     try {
       const apiMessages: { role: string; content: string }[] = [];
@@ -66,17 +86,12 @@
       const res = await fetch(`${getApiBase()}/chat/completions`, {
         method: "POST",
         headers,
-        body: JSON.stringify({
-          messages: apiMessages,
-          stream: true,
-          temperature: 0.7,
-          max_tokens: 2048,
-        }),
+        body: JSON.stringify(buildChatRequest(apiMessages)),
         signal: abortController.signal,
       });
 
       if (!res.ok) {
-        messages[assistantIdx].content = `Error: ${res.status} ${res.statusText}`;
+        updateLastMessage({ content: `Error: ${res.status} ${res.statusText}` });
         return;
       }
 
@@ -99,45 +114,75 @@
           try {
             const chunk = JSON.parse(data);
             const delta = chunk.choices?.[0]?.delta?.content;
+            const reasoning = chunk.choices?.[0]?.delta?.reasoning_content;
+            if (reasoning && reasoningGuard.push(reasoning)) {
+              loopStopped = true;
+            }
             if (delta) {
               tokenCount++;
-              messages[assistantIdx] = {
-                ...messages[assistantIdx],
-                content: messages[assistantIdx].content + delta,
-                tokenCount,
-              };
+              const cur = $activeConversation?.messages?.at(-1);
+              const content = (cur?.content ?? "") + delta;
+              const hit = contentGuard.push(delta);
+              if (hit) {
+                loopStopped = true;
+                updateLastMessage({ content: trimLoop(content, hit), tokenCount });
+              } else {
+                updateLastMessage({ content, tokenCount });
+              }
             }
           } catch {}
+          if (loopStopped) break;
+        }
+        if (loopStopped) {
+          // Stop the server generating, and finish this reply normally.
+          abortController?.abort();
+          break;
         }
       }
 
-      const duration = (performance.now() - startTime) / 1000;
-      const tps = tokenCount / Math.max(duration, 0.001);
-      messages[assistantIdx] = {
-        ...messages[assistantIdx],
+      const dur = (performance.now() - startTime) / 1000;
+      const tps = tokenCount / Math.max(dur, 0.001);
+      updateLastMessage({
         tokenCount,
         tokensPerSec: Math.round(tps * 10) / 10,
-        duration: Math.round(duration * 10) / 10,
-      };
+        duration: Math.round(dur * 10) / 10,
+      });
 
-      if (!messages[assistantIdx].content) {
-        messages[assistantIdx].content = "(模型未產生回覆)";
+      if (loopStopped) {
+        const cur = $activeConversation?.messages?.at(-1);
+        updateLastMessage({ content: ((cur?.content ?? "") + "\n\n" + LOOP_NOTICE).trimStart() });
       }
 
-      const raw = messages[assistantIdx].content;
+      const last = $activeConversation?.messages?.at(-1);
+      if (!last?.content) {
+        updateLastMessage({ content: "(模型未產生回覆)" });
+      }
+
+      const raw = last?.content ?? "";
       const thinkMatch = raw.match(/<think>([\s\S]*?)<\/think>/);
       if (thinkMatch) {
-        messages[assistantIdx] = {
-          ...messages[assistantIdx],
+        updateLastMessage({
           thinking: thinkMatch[1].trim(),
           content: raw.replace(/<think>[\s\S]*?<\/think>/, "").trim(),
-        };
+        });
       }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === "AbortError") {
-        messages[assistantIdx].content += "\n\n(已中斷)";
+        const cur = $activeConversation?.messages?.at(-1);
+        const note = loopStopped ? LOOP_NOTICE : "(已中斷)";
+        updateLastMessage({ content: (cur?.content ?? "") + "\n\n" + note });
       } else {
-        messages[assistantIdx].content = `連線失敗: ${err}`;
+        let reason = `連線失敗: ${err}`;
+        try {
+          const s = await api.engineStatus();
+          if (!s.running) {
+            engineStatus.update((v) => ({ ...v, running: false }));
+            const why = s.last_error ?? "引擎沒有在執行，請到模型頁重新啟動";
+            engineFailure.set(why);
+            reason = why;
+          }
+        } catch {}
+        updateLastMessage({ content: reason });
       }
     } finally {
       isStreaming = false;
@@ -175,10 +220,54 @@
 
     return blocks.length > 0 ? blocks : [{ type: "text", content: raw, lang: "" }];
   }
+
+  function renderMarkdown(text: string): string {
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>')
+      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*(.+?)\*/g, "<em>$1</em>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/^(\d+)\.\s+(.+)$/gm, '<li class="md-ol">$2</li>')
+      .replace(/^[-*]\s+(.+)$/gm, '<li class="md-ul">$1</li>')
+      .replace(/^### (.+)$/gm, '<strong class="md-h3">$1</strong>')
+      .replace(/^## (.+)$/gm, '<strong class="md-h2">$1</strong>')
+      .replace(/\n/g, "<br>");
+  }
 </script>
 
 <div class="chat-container">
-  <div class="chat-messages">
+  <div class="chat-body">
+    {#if showHistory}
+      <div class="history-panel">
+        <div class="history-header">
+          <span class="history-title">對話記錄</span>
+          <button class="history-close" onclick={() => { showHistory = false; }}>✕</button>
+        </div>
+        <button class="new-conv-btn" onclick={() => { createConversation(); showHistory = false; }}>
+          + 新對話
+        </button>
+        <div class="history-list">
+          {#each $conversations as conv}
+            <div
+              class="history-item"
+              class:active={conv.id === $activeConversationId}
+              onclick={() => { switchConversation(conv.id); showHistory = false; }}
+              role="button"
+              tabindex="0"
+              onkeydown={(e) => { if (e.key === 'Enter') { switchConversation(conv.id); showHistory = false; } }}
+            >
+              <span class="history-item-title">{conv.title}</span>
+              <button class="history-delete" onclick={(e) => { e.stopPropagation(); deleteConversation(conv.id); }}>✕</button>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {/if}
+    <div class="chat-main">
+    <div class="chat-messages" bind:this={messagesContainer}>
     {#if messages.length === 0}
       <div class="empty-state">
         <div class="empty-icon"><Icon name="robot" size={48} /></div>
@@ -220,7 +309,7 @@
                     <pre class="code-content"><code>{block.content}</code></pre>
                   </div>
                 {:else}
-                  <span class="msg-text">{block.content}</span>
+                  <span class="msg-text">{@html renderMarkdown(block.content)}</span>
                 {/if}
               {/each}
             {:else}
@@ -242,6 +331,28 @@
       <button
         type="button"
         class="toolbar-btn"
+        onclick={() => { showHistory = !showHistory; }}
+        title="對話記錄"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="10"/>
+        </svg>
+        記錄
+      </button>
+      <button
+        type="button"
+        class="toolbar-btn"
+        onclick={() => createConversation()}
+        title="新對話"
+      >
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 5v14M5 12h14"/>
+        </svg>
+        新對話
+      </button>
+      <button
+        type="button"
+        class="toolbar-btn"
         class:active={$thinkingMode}
         onclick={() => thinkingMode.update(v => !v)}
         title="思考模式：讓模型先推理再回答"
@@ -253,13 +364,27 @@
       </button>
     </div>
     <div class="input-wrapper">
-      <input
-        type="text"
+      <textarea
         bind:value={inputValue}
-        placeholder={$isEngineRunning ? "輸入訊息..." : "請先啟動模型引擎"}
+        placeholder={($isEngineRunning || !tauriAvailable) ? "輸入訊息... (Shift+Enter 換行)" : "請先啟動模型引擎"}
         class="chat-input"
         disabled={isStreaming}
-      />
+        rows="1"
+        onkeydown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            if (inputValue.trim() && !isStreaming) {
+              const form = (e.target as HTMLElement).closest("form");
+              form?.requestSubmit();
+            }
+          }
+        }}
+        oninput={(e) => {
+          const el = e.target as HTMLTextAreaElement;
+          el.style.height = "auto";
+          el.style.height = Math.min(el.scrollHeight, 150) + "px";
+        }}
+      ></textarea>
       {#if isStreaming}
         <button type="button" class="stop-btn" onclick={stopStreaming} aria-label="停止生成">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
@@ -275,14 +400,129 @@
       {/if}
     </div>
   </form>
+    </div>
+  </div>
 </div>
 
 <style>
+  .history-panel {
+    width: 260px;
+    min-width: 260px;
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-surface);
+    overflow: hidden;
+  }
+
+  .history-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .history-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .history-close {
+    background: none;
+    border: none;
+    color: var(--fg-tertiary);
+    cursor: pointer;
+    font-size: 14px;
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+  }
+
+  .history-close:hover { background: var(--bg-surface-hover); }
+
+  .new-conv-btn {
+    margin: 8px 10px;
+    padding: 8px;
+    border-radius: var(--radius-sm);
+    border: 1px dashed var(--border);
+    background: none;
+    color: var(--accent);
+    font-size: 13px;
+    cursor: pointer;
+    transition: all var(--transition);
+  }
+
+  .new-conv-btn:hover {
+    background: var(--accent-subtle);
+    border-color: var(--accent);
+  }
+
+  .history-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 4px 8px;
+  }
+
+  .history-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background var(--transition);
+    gap: 6px;
+  }
+
+  .history-item:hover { background: var(--bg-surface-hover); }
+  .history-item.active { background: var(--accent-subtle); }
+
+  .history-item-title {
+    flex: 1;
+    font-size: 13px;
+    color: var(--fg-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .history-item.active .history-item-title { color: var(--accent); font-weight: 500; }
+
+  .history-delete {
+    background: none;
+    border: none;
+    color: var(--fg-tertiary);
+    cursor: pointer;
+    font-size: 11px;
+    padding: 2px 4px;
+    border-radius: 3px;
+    opacity: 0;
+    transition: opacity var(--transition);
+  }
+
+  .history-item:hover .history-delete { opacity: 1; }
+  .history-delete:hover { background: #dc262622; color: #dc2626; }
+
   .chat-container {
     flex: 1;
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+
+  .chat-body {
+    flex: 1;
+    display: flex;
+    overflow: hidden;
+  }
+
+  .chat-main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 0;
   }
 
   .chat-messages {
@@ -514,6 +754,9 @@
     color: var(--fg);
     font-family: inherit;
     padding: 8px 0;
+    resize: none;
+    max-height: 150px;
+    line-height: 1.5;
   }
 
   .chat-input::placeholder {
@@ -568,6 +811,47 @@
   .msg-text {
     white-space: pre-wrap;
     word-break: break-word;
+    line-height: 1.7;
+    font-size: 14px;
+  }
+
+  .msg-text :global(.inline-code) {
+    padding: 1px 5px;
+    background: var(--bg-surface-hover);
+    border-radius: 3px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12px;
+  }
+
+  .msg-text :global(a) {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  .msg-text :global(a:hover) {
+    opacity: 0.8;
+  }
+
+  .msg-text :global(.md-ul),
+  .msg-text :global(.md-ol) {
+    display: list-item;
+    margin-left: 20px;
+  }
+
+  .msg-text :global(.md-ul) { list-style-type: disc; }
+  .msg-text :global(.md-ol) { list-style-type: decimal; }
+
+  .msg-text :global(.md-h2) {
+    display: block;
+    font-size: 15px;
+    margin: 8px 0 4px;
+  }
+
+  .msg-text :global(.md-h3) {
+    display: block;
+    font-size: 14px;
+    margin: 6px 0 2px;
   }
 
   @keyframes pulse {

@@ -1,26 +1,39 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { engineStatus, lanMode, lanToken, lanLocalIp } from "../stores/engine";
+  import { gpuStore, recommendationsStore, systemHardwareStore, hardwareLoading } from "../stores/hardware";
+  import {
+    savedPort, savedGpuLayers, savedContextLength,
+    savedThreads, savedTheme, savedLanguage,
+  } from "../stores/settings";
   import { open } from "@tauri-apps/plugin-dialog";
   import * as api from "../api";
+  import { pythonEnvStore, pythonLoading } from "../stores/python";
+  import PythonSetupButton from "./PythonSetupButton.svelte";
 
-  let llamaPort = $state(7860);
-  let gpuLayers = $state(-1);
-  let contextLength = $state(4096);
-  let threads = $state(0);
+  let llamaPort = $state($savedPort);
+  let gpuLayers = $state($savedGpuLayers);
+  let contextLength = $state($savedContextLength);
+  let threads = $state($savedThreads);
   let modelsDir = $state("");
-  let theme = $state<"system" | "light" | "dark">("system");
-  let language = $state<"zh-TW" | "en">("zh-TW");
+  let theme = $state($savedTheme);
+  let language = $state($savedLanguage);
+
+  $effect(() => { savedPort.set(llamaPort); });
+  $effect(() => { savedGpuLayers.set(gpuLayers); });
+  $effect(() => { savedContextLength.set(contextLength); });
+  $effect(() => { savedThreads.set(threads); });
+  $effect(() => { savedTheme.set(theme); });
+  $effect(() => { savedLanguage.set(language); });
   let appVersion = $state("0.1.0");
 
-  let hardware = $state<api.SystemHardware | null>(null);
   let engineInfo = $state<api.EngineInfo | null>(null);
-  let recommendations = $state<api.ModelRecommendation[]>([]);
   let isInstalling = $state(false);
   let installProgress = $state(0);
   let installMsg = $state("");
+  let dataPaths = $state<api.DataPaths | null>(null);
 
-  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
+  const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
 
   let tokenCopied = $state(false);
 
@@ -39,9 +52,8 @@
     if (isTauri) {
       api.getAppVersion().then((v) => { appVersion = v; });
       api.scanModels().then((m) => { modelsDir = m.models_dir; });
-      api.detectHardware().then((h) => { hardware = h; });
       api.checkEngine().then((e) => { engineInfo = e; });
-      api.recommendModels().then((r) => { recommendations = r; });
+      api.getDataPaths().then((p) => { dataPaths = p; });
     }
   });
 
@@ -95,6 +107,7 @@
       await saveModelsDir();
     }
   }
+
 </script>
 
 <div class="settings-page">
@@ -121,37 +134,60 @@
           <h3>硬體偵測</h3>
           <p class="section-desc">自動偵測系統硬體規格，推薦適合的模型</p>
 
-          {#if hardware}
+          {#if $hardwareLoading}
+            <div class="hw-loading">
+              <div class="hw-spinner"></div>
+              <p>正在偵測硬體...</p>
+            </div>
+          {:else if $systemHardwareStore}
             <div class="hw-grid">
               <div class="hw-card">
                 <span class="hw-label">CPU</span>
-                <span class="hw-value">{hardware.cpu_name}</span>
-                <span class="hw-detail">{hardware.cpu_cores} 核心</span>
+                <span class="hw-value">{$systemHardwareStore.cpu_name}</span>
+                <span class="hw-detail">{$systemHardwareStore.cpu_cores} 核心</span>
               </div>
               <div class="hw-card">
                 <span class="hw-label">記憶體</span>
-                <span class="hw-value">{(hardware.ram_total_mb / 1024).toFixed(1)} GB</span>
-                <span class="hw-detail">可用 {(hardware.ram_available_mb / 1024).toFixed(1)} GB</span>
+                <span class="hw-value">{($systemHardwareStore.ram_total_mb / 1024).toFixed(1)} GB</span>
+                <span class="hw-detail">可用 {($systemHardwareStore.ram_available_mb / 1024).toFixed(1)} GB</span>
               </div>
               <div class="hw-card">
                 <span class="hw-label">磁碟空間</span>
-                <span class="hw-value">{hardware.disk_free_gb.toFixed(0)} GB 可用</span>
+                <span class="hw-value">{$systemHardwareStore.disk_free_gb.toFixed(0)} GB 可用</span>
               </div>
-              {#each hardware.gpus as gpu}
+              {#each $systemHardwareStore.gpus as gpu}
                 <div class="hw-card" class:nvidia={gpu.vendor === "NVIDIA"}>
                   <span class="hw-label">GPU</span>
                   <span class="hw-value">{gpu.name}</span>
                   <span class="hw-detail">
                     {gpu.vram_mb > 0 ? `${(gpu.vram_mb / 1024).toFixed(1)} GB VRAM` : "VRAM 未偵測"}
                     {gpu.cuda_available ? " · CUDA" : ""}
+                    {gpu.cuda_compute ? ` · SM ${gpu.cuda_compute}` : ""}
                   </span>
+                  {#if gpu.tensor_cores}
+                    <span class="hw-detail tc-info" class:tc-throttled={gpu.tensor_cores.throttled}>
+                      {#if gpu.tensor_cores.available}
+                        Tensor Core {gpu.tensor_cores.generation_name}
+                        {#if gpu.tensor_cores.throttled}
+                          <span class="tc-badge throttled">限速中</span>
+                        {:else}
+                          <span class="tc-badge full">完整效能</span>
+                        {/if}
+                      {:else}
+                        無 Tensor Core
+                      {/if}
+                    </span>
+                    {#if gpu.tensor_cores.throttle_note}
+                      <span class="hw-note">{gpu.tensor_cores.throttle_note}</span>
+                    {/if}
+                  {/if}
                 </div>
               {/each}
             </div>
 
-            {#if recommendations.length > 0}
+            {#if $recommendationsStore.length > 0}
               <h4 class="rec-title">推薦模型</h4>
-              {#each recommendations as rec}
+              {#each $recommendationsStore as rec}
                 <div class="rec-card">
                   <div class="rec-header">
                     <span class="rec-category">{rec.category}</span>
@@ -167,7 +203,7 @@
               {/each}
             {/if}
           {:else}
-            <p class="loading-text">偵測中...</p>
+            <p class="loading-text">無法偵測硬體</p>
           {/if}
         </section>
       {:else if activeSection === "engine"}
@@ -227,14 +263,20 @@
             <div class="setting-info">
               <span class="setting-label">llama.cpp 安裝</span>
               <span class="setting-hint">
-                {#if engineInfo?.installed}
+                {#if engineInfo?.installed && engineInfo.cuda_runtime_missing}
+                  已安裝 ({engineInfo.version})，但缺少 CUDA runtime，目前只能用 CPU 執行。補裝後才會使用顯示卡（約 391 MB）。
+                {:else if engineInfo?.installed}
                   已安裝 ({engineInfo.version}) — {engineInfo.path}
                 {:else}
                   未安裝。點擊右側按鈕自動下載安裝。
                 {/if}
               </span>
             </div>
-            {#if engineInfo?.installed}
+            {#if engineInfo?.installed && engineInfo.cuda_runtime_missing}
+              <button class="btn-install" onclick={handleInstallEngine} disabled={isInstalling}>
+                {isInstalling ? `${installProgress}%` : "補裝 CUDA runtime"}
+              </button>
+            {:else if engineInfo?.installed}
               <span class="status-badge running">已安裝</span>
             {:else}
               <button class="btn-install" onclick={handleInstallEngine} disabled={isInstalling}>
@@ -248,6 +290,11 @@
               <div class="install-bar">
                 <div class="install-fill" style="width: {installProgress}%"></div>
               </div>
+              <span class="install-msg">{installMsg}</span>
+            </div>
+          {:else if installMsg && installMsg !== "準備中..."}
+            <!-- Keep the outcome visible, including why an install was refused. -->
+            <div class="install-progress">
               <span class="install-msg">{installMsg}</span>
             </div>
           {/if}
@@ -310,12 +357,45 @@
       {:else if activeSection === "storage"}
         <section class="settings-section">
           <h3>儲存路徑</h3>
-          <p class="section-desc">設定模型和輸出檔案的儲存位置</p>
+          <p class="section-desc">所有資料統一存放於同一根目錄下</p>
 
-          <div class="setting-row">
+          {#if dataPaths}
+            <div class="setting-row">
+              <div class="setting-info">
+                <span class="setting-label">資料根目錄</span>
+                <span class="setting-hint">{dataPaths.data_root}</span>
+              </div>
+            </div>
+
+            <div class="paths-grid">
+              <div class="path-card">
+                <span class="path-label">模型</span>
+                <code class="path-value">{dataPaths.models_dir}</code>
+              </div>
+              <div class="path-card">
+                <span class="path-label">推理引擎</span>
+                <code class="path-value">{dataPaths.engines_dir}</code>
+              </div>
+              <div class="path-card">
+                <span class="path-label">Python 環境</span>
+                <code class="path-value">{dataPaths.python_env_dir}</code>
+                {#if !$pythonLoading}
+                  {#if $pythonEnvStore?.python_found}
+                    <span class="path-label">Python {$pythonEnvStore.python_version}，已安裝 {$pythonEnvStore.installed_packages.length} 個套件</span>
+                  {:else}
+                    <PythonSetupButton label="建立 Python 環境" />
+                  {/if}
+                {/if}
+              </div>
+            </div>
+          {:else}
+            <p class="loading-text">載入中...</p>
+          {/if}
+
+          <div class="setting-row" style="margin-top: 1rem;">
             <div class="setting-info">
               <label for="s-dir">模型目錄</label>
-              <span class="setting-hint">GGUF 和 safetensors 模型存放位置</span>
+              <span class="setting-hint">可單獨指定模型掃描路徑</span>
             </div>
             <div class="dir-row">
               <input id="s-dir" type="text" bind:value={modelsDir} class="setting-input wide" onblur={saveModelsDir} />
@@ -519,6 +599,37 @@
     font-size: 12px;
   }
 
+  .paths-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 10px;
+    margin-top: 8px;
+  }
+
+  .path-card {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-sm);
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .path-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg-secondary);
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .path-value {
+    font-size: 12px;
+    color: var(--fg-muted);
+    word-break: break-all;
+  }
+
   .dir-row {
     display: flex;
     gap: 8px;
@@ -670,6 +781,36 @@
     color: var(--fg-secondary);
   }
 
+  .tc-info {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .tc-badge {
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+
+  .tc-badge.throttled {
+    background: rgba(255, 170, 0, 0.15);
+    color: #ffaa00;
+  }
+
+  .tc-badge.full {
+    background: rgba(76, 175, 80, 0.15);
+    color: #4caf50;
+  }
+
+  .hw-note {
+    font-size: 11px;
+    color: var(--fg-secondary);
+    opacity: 0.8;
+    line-height: 1.4;
+  }
+
   .rec-title {
     font-size: 14px;
     font-weight: 600;
@@ -729,6 +870,28 @@
     color: var(--fg-tertiary);
     font-style: italic;
   }
+
+  .hw-loading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+    padding: 40px;
+    color: var(--fg-secondary);
+  }
+
+  .hw-loading p { font-size: 13px; }
+
+  .hw-spinner {
+    width: 28px;
+    height: 28px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: hw-spin 0.8s linear infinite;
+  }
+
+  @keyframes hw-spin { to { transform: rotate(360deg); } }
 
   .btn-install {
     padding: 6px 16px;

@@ -57,7 +57,7 @@ pub fn scan_models_dir(dir: &Path) -> Vec<ModelEntry> {
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
 
         entries.push(ModelEntry {
-            id: uuid_v4(),
+            id: path_id(&path),
             name,
             filename,
             size,
@@ -71,21 +71,41 @@ pub fn scan_models_dir(dir: &Path) -> Vec<ModelEntry> {
 }
 
 pub fn default_models_dir() -> PathBuf {
-    let home = dirs_next::home_dir().unwrap_or_else(|| PathBuf::from("."));
-    home.join("AnyModel").join("models")
+    crate::config::models_dir()
 }
 
-fn uuid_v4() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let t = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    format!(
-        "{:08x}-{:04x}-4{:03x}-{:04x}-{:012x}",
-        (t.as_nanos() & 0xFFFF_FFFF) as u32,
-        (t.as_nanos() >> 32 & 0xFFFF) as u16,
-        (t.as_nanos() >> 48 & 0x0FFF) as u16,
-        (0x8000 | (t.as_nanos() >> 60 & 0x3FFF)) as u16,
-        (t.as_nanos() >> 74 & 0xFFFF_FFFF_FFFF) as u64,
-    )
+/// Same file, same id, so a list refresh keeps the UI's selection.
+pub fn path_id(path: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.to_string_lossy().to_lowercase().hash(&mut h);
+    format!("m-{:016x}", h.finish())
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Refreshing the list must not change ids, or the UI loses track of the
+    /// running model and any open panel.
+    #[test]
+    fn ids_are_stable_across_scans() {
+        let d = std::env::temp_dir().join(format!("anymodel-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a-Q4_K_M.gguf"), b"GGUF").unwrap();
+        std::fs::write(d.join("b-Q8_0.gguf"), b"GGUF").unwrap();
+        let ids = |v: Vec<ModelEntry>| {
+            let mut v: Vec<(String, String)> = v.into_iter().map(|e| (e.path, e.id)).collect();
+            v.sort();
+            v
+        };
+        let first = ids(scan_models_dir(&d));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = ids(scan_models_dir(&d));
+        assert_eq!(first, second);
+        assert_ne!(first[0].1, first[1].1);
+        let _ = std::fs::remove_dir_all(d);
+    }
 }

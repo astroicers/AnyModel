@@ -23,6 +23,10 @@ export async function addModel(path: string) {
   return invoke<ModelInfo>("add_model", { path });
 }
 
+export async function deleteModel(path: string) {
+  return invoke<void>("delete_model", { path });
+}
+
 export async function startEngine(modelPath: string, gpuLayers: number, port: number, host?: string, apiKey?: string) {
   return invoke<string>("start_engine", { modelPath, gpuLayers, port, host: host ?? null, apiKey: apiKey ?? null });
 }
@@ -32,7 +36,7 @@ export async function stopEngine() {
 }
 
 export async function engineStatus() {
-  return invoke<{ running: boolean; api_base: string }>("engine_status");
+  return invoke<{ running: boolean; api_base: string; last_error: string | null }>("engine_status");
 }
 
 // --- Python environment ---
@@ -84,8 +88,26 @@ export async function downloadHfModel(url: string, filename: string) {
 
 // --- Hardware & Engine ---
 
+export interface TensorCoreInfo {
+  generation: number;
+  generation_name: string;
+  available: boolean;
+  throttled: boolean;
+  throttle_note: string;
+}
+
+export interface GpuInfoDetail {
+  name: string;
+  vendor: string;
+  vram_mb: number;
+  driver_version: string;
+  cuda_available: boolean;
+  cuda_compute: string | null;
+  tensor_cores: TensorCoreInfo | null;
+}
+
 export interface SystemHardware {
-  gpus: { name: string; vendor: string; vram_mb: number; driver_version: string; cuda_available: boolean }[];
+  gpus: GpuInfoDetail[];
   ram_total_mb: number;
   ram_available_mb: number;
   disk_free_gb: number;
@@ -100,6 +122,7 @@ export interface ModelRecommendation {
   recommended_quant: string;
   examples: string[];
   hf_queries: string[];
+  origins: string[];
 }
 
 export interface EngineInfo {
@@ -107,6 +130,8 @@ export interface EngineInfo {
   path: string;
   version: string;
   variant: string;
+  /** CUDA engine present but its runtime DLLs are missing (it would run on the CPU). */
+  cuda_runtime_missing: boolean;
 }
 
 export async function detectHardware() {
@@ -133,8 +158,55 @@ export async function generateLanToken() {
   return invoke<string>("generate_lan_token");
 }
 
+// --- Data paths ---
+
+export interface DataPaths {
+  data_root: string;
+  models_dir: string;
+  engines_dir: string;
+  python_env_dir: string;
+}
+
+export async function getDataPaths() {
+  return invoke<DataPaths>("get_data_paths");
+}
+
+export async function setDataRoot(path: string) {
+  return invoke<string>("set_data_root", { path });
+}
+
 export async function getLocalIp() {
   return invoke<string>("get_local_ip");
+}
+
+// --- OS prerequisites ---
+
+export interface PrereqIssue {
+  id: string;
+  title: string;
+  detail: string;
+  url: string;
+}
+
+export async function checkPrerequisites() {
+  return invoke<PrereqIssue[]>("check_prerequisites");
+}
+
+export async function openPrereqLink(id: string) {
+  return invoke<void>("open_prereq_link", { id });
+}
+
+// --- Model Ablation (heretic) ---
+
+export interface AblationResult {
+  output_dir: string;
+  gguf_path: string | null;
+  convert_error: string | null;
+}
+
+/** The backend decides the output folder (inside the models folder). */
+export async function ablateModel(modelPath: string, rank?: number) {
+  return invoke<AblationResult>("ablate_model", { modelPath, rank: rank ?? null });
 }
 
 // --- Image Generation ---

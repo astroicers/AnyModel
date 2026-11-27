@@ -45,7 +45,7 @@ def main():
         import torch
         from diffusers import WanPipeline
     except ImportError:
-        emit({"error": "Required packages not installed. Run: pip install torch diffusers transformers accelerate"})
+        emit({"error": "缺少必要套件，請在影片頁按「一鍵設定環境」安裝"})
         sys.exit(1)
 
     try:

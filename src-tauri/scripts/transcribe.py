@@ -25,7 +25,7 @@ def main():
     try:
         import whisper
     except ImportError:
-        emit({"error": "openai-whisper not installed. Run: pip install openai-whisper"})
+        emit({"error": "尚未安裝 openai-whisper，請在音訊頁按「一鍵設定環境」安裝"})
         sys.exit(1)
 
     try:

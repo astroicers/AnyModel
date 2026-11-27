@@ -12,6 +12,8 @@
   "app": {
     "windows": [
       {
+        "label": "main",
+        "create": false,
         "title": "AnyModel",
         "width": 1200,
         "height": 800,
@@ -36,7 +38,8 @@
       "icons/icon.ico"
     ],
     "resources": [
-      "scripts/*"
+      "scripts/*",
+      "resources/llama-convert/**/*"
     ],
     "windows": {
       "nsis": {
@@ -48,7 +51,7 @@
   },
   "plugins": {
     "shell": {
-      "open": true
+      "open": "^https://(developer\\.microsoft\\.com/microsoft-edge/webview2/|aka\\.ms/vs/17/release/vc_redist\\.x64\\.exe|www\\.nvidia\\.com/Download/index\\.aspx)$"
     }
   }
 }

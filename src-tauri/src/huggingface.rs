@@ -54,10 +54,10 @@ pub async fn search_gguf_models(query: &str) -> Result<Vec<HfSearchResult>, Stri
 
     for model in resp.into_iter().take(10) {
         let repo_id = model.id.clone();
-        let files_url = format!("{}/models/{}", HF_API, repo_id);
+        let tree_url = format!("{}/models/{}/tree/main", HF_API, repo_id);
 
-        let detail: serde_json::Value = match client
-            .get(&files_url)
+        let tree: Vec<serde_json::Value> = match client
+            .get(&tree_url)
             .header("User-Agent", "AnyModel/0.1")
             .send()
             .await
@@ -69,15 +69,10 @@ pub async fn search_gguf_models(query: &str) -> Result<Vec<HfSearchResult>, Stri
             Err(_) => continue,
         };
 
-        let siblings = detail["siblings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-
-        let gguf_files: Vec<HfGgufFile> = siblings
+        let gguf_files: Vec<HfGgufFile> = tree
             .iter()
             .filter_map(|s| {
-                let fname = s["rfilename"].as_str()?;
+                let fname = s["path"].as_str()?;
                 if !fname.ends_with(".gguf") {
                     return None;
                 }

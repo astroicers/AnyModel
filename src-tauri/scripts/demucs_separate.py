@@ -29,7 +29,7 @@ def main():
         import demucs.separate
         import torch
     except ImportError:
-        emit({"error": "demucs not installed. Run: pip install demucs"})
+        emit({"error": "尚未安裝 demucs，請在音訊頁按「一鍵設定環境」安裝"})
         sys.exit(1)
 
     emit({"status": "processing", "progress": 10, "message": "Separating audio sources..."})

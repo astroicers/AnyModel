@@ -7,28 +7,109 @@ pub struct GpuDevice {
     pub vram_mb: u64,
     pub driver_version: String,
     pub cuda_available: bool,
+    pub cuda_compute: Option<String>,
 }
 
 #[cfg(target_os = "windows")]
 pub fn detect_gpus() -> Vec<GpuDevice> {
-    // On Windows, use DXGI to enumerate adapters
-    // This is a stub — real implementation uses windows-rs DXGI
-    let output = std::process::Command::new("wmic")
-        .args(["path", "win32_VideoController", "get", "Name,AdapterRAM,DriverVersion", "/format:csv"])
+    let mut gpus = Vec::new();
+
+    let nvidia_vram = get_nvidia_vram();
+    let nvidia_compute = get_nvidia_compute_cap();
+
+    let output = std::process::Command::new(crate::python_env::system32("WindowsPowerShell\\v1.0\\powershell.exe"))
+        .args([
+            "-NoProfile", "-Command",
+            "Get-CimInstance Win32_VideoController | Select-Object Name,AdapterRAM,DriverVersion | ForEach-Object { \"$($_.Name)|$($_.AdapterRAM)|$($_.DriverVersion)\" }"
+        ])
         .output();
 
+    if let Ok(out) = output {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            let parts: Vec<&str> = line.split('|').collect();
+            if parts.len() >= 3 {
+                let name = parts[0].trim().to_string();
+                let adapter_ram: u64 = parts[1].trim().parse().unwrap_or(0);
+                let driver_version = parts[2].trim().to_string();
+
+                if name.is_empty() || name.contains("Virtual") || name.contains("Meta") {
+                    continue;
+                }
+
+                let lower = name.to_lowercase();
+                let vendor = if lower.contains("nvidia") {
+                    "NVIDIA"
+                } else if lower.contains("amd") || lower.contains("radeon") {
+                    "AMD"
+                } else if lower.contains("intel") {
+                    "Intel"
+                } else {
+                    "Unknown"
+                };
+
+                let cuda_available = vendor == "NVIDIA";
+
+                let vram_mb = if vendor == "NVIDIA" && nvidia_vram > 0 {
+                    nvidia_vram
+                } else {
+                    adapter_ram / (1024 * 1024)
+                };
+
+                gpus.push(GpuDevice {
+                    name,
+                    vendor: vendor.into(),
+                    vram_mb,
+                    driver_version,
+                    cuda_available,
+                    cuda_compute: if cuda_available { nvidia_compute.clone() } else { None },
+                });
+            }
+        }
+    }
+
+    if gpus.is_empty() {
+        gpus.push(GpuDevice {
+            name: "No GPU detected".into(),
+            vendor: "None".into(),
+            vram_mb: 0,
+            driver_version: "N/A".into(),
+            cuda_available: false,
+            cuda_compute: None,
+        });
+    }
+
+    gpus
+}
+
+#[cfg(target_os = "windows")]
+fn get_nvidia_vram() -> u64 {
+    let output = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"))
+        .args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"])
+        .output();
     match output {
         Ok(out) => {
             let text = String::from_utf8_lossy(&out.stdout);
-            parse_wmic_gpu_output(&text)
+            text.lines().next()
+                .and_then(|l| l.trim().parse::<u64>().ok())
+                .unwrap_or(0)
         }
-        Err(_) => vec![GpuDevice {
-            name: "Unknown GPU".into(),
-            vendor: "Unknown".into(),
-            vram_mb: 0,
-            driver_version: "Unknown".into(),
-            cuda_available: false,
-        }],
+        Err(_) => 0,
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn get_nvidia_compute_cap() -> Option<String> {
+    let output = std::process::Command::new(crate::python_env::system32("nvidia-smi.exe"))
+        .args(["--query-gpu=compute_cap", "--format=csv,noheader"])
+        .output()
+        .ok()?;
+    if output.status.success() {
+        let text = String::from_utf8_lossy(&output.stdout);
+        let cap = text.lines().next()?.trim().to_string();
+        if cap.contains('.') { Some(cap) } else { None }
+    } else {
+        None
     }
 }
 
@@ -40,55 +121,6 @@ pub fn detect_gpus() -> Vec<GpuDevice> {
         vram_mb: 0,
         driver_version: "N/A".into(),
         cuda_available: false,
+        cuda_compute: None,
     }]
-}
-
-#[cfg(target_os = "windows")]
-fn parse_wmic_gpu_output(text: &str) -> Vec<GpuDevice> {
-    let mut gpus = Vec::new();
-
-    for line in text.lines().skip(2) {
-        let fields: Vec<&str> = line.split(',').collect();
-        if fields.len() >= 4 {
-            let adapter_ram: u64 = fields[1].trim().parse().unwrap_or(0);
-            let driver_version = fields[2].trim().to_string();
-            let name = fields[3].trim().to_string();
-
-            if name.is_empty() {
-                continue;
-            }
-
-            let vendor = if name.to_lowercase().contains("nvidia") {
-                "NVIDIA"
-            } else if name.to_lowercase().contains("amd") || name.to_lowercase().contains("radeon") {
-                "AMD"
-            } else if name.to_lowercase().contains("intel") {
-                "Intel"
-            } else {
-                "Unknown"
-            };
-
-            let cuda_available = vendor == "NVIDIA";
-
-            gpus.push(GpuDevice {
-                name,
-                vendor: vendor.into(),
-                vram_mb: adapter_ram / (1024 * 1024),
-                driver_version,
-                cuda_available,
-            });
-        }
-    }
-
-    if gpus.is_empty() {
-        gpus.push(GpuDevice {
-            name: "No GPU detected".into(),
-            vendor: "None".into(),
-            vram_mb: 0,
-            driver_version: "N/A".into(),
-            cuda_available: false,
-        });
-    }
-
-    gpus
 }

@@ -8,12 +8,21 @@
   import AudioView from "./lib/components/AudioView.svelte";
   import AgentView from "./lib/components/AgentView.svelte";
   import SettingsView from "./lib/components/SettingsView.svelte";
+  import PrereqBanner from "./lib/components/PrereqBanner.svelte";
   import { activeView } from "./lib/stores/navigation";
+  import { initHardware } from "./lib/stores/hardware";
+  import { initPython } from "./lib/stores/python";
+  import { watchEngine } from "./lib/stores/engine";
+
+  initHardware();
+  initPython();
+  watchEngine();
 </script>
 
 <div class="app-layout">
   <Sidebar />
   <main class="main-content">
+    <PrereqBanner />
     {#if $activeView === "chat"}
       <ChatView />
     {:else if $activeView === "models"}

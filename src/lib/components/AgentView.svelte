@@ -3,6 +3,7 @@
   import { engineStatus, isEngineRunning } from "../stores/engine";
   import * as api from "../api";
   import Icon from "./Icon.svelte";
+  import { activeView } from "../stores/navigation";
 
   let workingDir = $state("");
   let taskInput = $state("");
@@ -154,6 +155,23 @@ Reply ONLY with the JSON array, no markdown fences.`;
     <span class="header-hint">指定工作目錄，讓 AI 自動規劃並執行任務</span>
   </header>
 
+  {#if !$isEngineRunning}
+    <div class="gate-screen">
+      <div class="gate-icon"><Icon name="robot" size={48} /></div>
+      <h3 class="gate-title">需要啟動推理引擎</h3>
+      <p class="gate-desc">Agent 需要本地 LLM 引擎來規劃和執行任務。請先載入模型並啟動引擎。</p>
+      <div class="gate-checklist">
+        <div class="gate-item">
+          <span class="gate-status" style="color: #ef4444; font-weight: 700;">✗</span>
+          <span>推理引擎未啟動</span>
+        </div>
+      </div>
+      <div class="gate-actions">
+        <button class="gate-btn primary" onclick={() => activeView.set("models")}>前往模型管理</button>
+      </div>
+    </div>
+  {:else}
+
   <div class="agent-layout">
     <div class="agent-sidebar">
       <div class="folder-picker">
@@ -244,9 +262,41 @@ Reply ONLY with the JSON array, no markdown fences.`;
       </div>
     {/if}
   </div>
+  {/if}
 </div>
 
 <style>
+  .gate-screen {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    padding: 40px 24px; text-align: center;
+  }
+  .gate-icon { color: var(--accent); opacity: 0.5; }
+  .gate-title { font-size: 16px; font-weight: 600; color: var(--fg); }
+  .gate-desc { font-size: 13px; color: var(--fg-secondary); max-width: 400px; line-height: 1.6; }
+  .gate-checklist {
+    display: flex; flex-direction: column; gap: 8px;
+    background: var(--bg-surface); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius); padding: 16px 20px; min-width: 280px;
+    text-align: left;
+  }
+  .gate-item {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 13px; color: var(--fg-tertiary);
+  }
+  .gate-actions { display: flex; gap: 8px; margin-top: 8px; }
+  .gate-btn {
+    padding: 8px 20px; border-radius: var(--radius-sm);
+    font-size: 13px; font-weight: 500;
+    border: 1px solid var(--border); background: var(--bg-surface);
+    color: var(--fg-secondary); cursor: pointer;
+  }
+  .gate-btn:hover { background: var(--bg-surface-hover); }
+  .gate-btn.primary {
+    background: var(--accent); color: white; border-color: var(--accent);
+  }
+  .gate-btn.primary:hover { background: var(--accent-hover); }
+
   .agent-page { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
 
   .page-header {

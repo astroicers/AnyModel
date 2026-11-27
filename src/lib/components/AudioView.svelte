@@ -3,6 +3,10 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import * as api from "../api";
   import Icon from "./Icon.svelte";
+  import PythonSetupButton from "./PythonSetupButton.svelte";
+  import { pythonEnvStore, pythonLoading, refreshPython } from "../stores/python";
+
+  const requiredPackages = ["torch", "demucs", "openai-whisper"];
 
   let activeTab = $state<"separate" | "transcribe">("separate");
   let inputFile = $state("");
@@ -26,7 +30,7 @@
   let transcriptText = $state("");
   let transcriptSegments = $state<{ start: number; end: number; text: string }[]>([]);
 
-  const isTauri = typeof window !== "undefined" && "__TAURI__" in window;
+  const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
 
   async function pickFile() {
     if (!isTauri) return;
@@ -133,6 +137,38 @@
     </div>
   </header>
 
+  {#if $pythonLoading}
+    <div class="gate-screen">
+      <div class="gate-spinner"></div>
+      <p class="gate-msg">正在檢查環境...</p>
+    </div>
+  {:else if !$pythonEnvStore?.python_found || !$pythonEnvStore?.venv_exists || !requiredPackages.every(p => $pythonEnvStore?.installed_packages?.some(ip => ip.startsWith(p)))}
+    <div class="gate-screen">
+      <div class="gate-icon"><Icon name="waveform" size={48} /></div>
+      <h3 class="gate-title">需要設定環境才能使用音訊處理</h3>
+      <p class="gate-desc">音源分離使用 Demucs，語音辨識使用 Whisper，兩者都需要 Python 環境。</p>
+      <div class="gate-checklist">
+        <div class="gate-item" class:ok={$pythonEnvStore?.python_found}>
+          <span class="gate-status">{$pythonEnvStore?.python_found ? '✓' : '✗'}</span>
+          <span>Python {$pythonEnvStore?.python_found ? $pythonEnvStore.python_version : '未安裝'}</span>
+        </div>
+        <div class="gate-item" class:ok={$pythonEnvStore?.venv_exists}>
+          <span class="gate-status">{$pythonEnvStore?.venv_exists ? '✓' : '✗'}</span>
+          <span>Python 執行環境</span>
+        </div>
+        {#each requiredPackages as pkg}
+          <div class="gate-item" class:ok={$pythonEnvStore?.installed_packages?.some(ip => ip.startsWith(pkg))}>
+            <span class="gate-status">{$pythonEnvStore?.installed_packages?.some(ip => ip.startsWith(pkg)) ? '✓' : '✗'}</span>
+            <span>{pkg}</span>
+          </div>
+        {/each}
+      </div>
+      <div class="gate-actions">
+        <PythonSetupButton packages={requiredPackages} />
+        <button class="gate-btn" onclick={() => refreshPython()}>重新檢查</button>
+      </div>
+    </div>
+  {:else}
   <div class="audio-content">
     {#if activeTab === "separate"}
       <div class="tool-panel">
@@ -282,9 +318,54 @@
       </div>
     {/if}
   </div>
+  {/if}
 </div>
 
 <style>
+  .gate-screen {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 16px;
+    padding: 40px 24px; text-align: center;
+  }
+  .gate-icon { color: var(--accent); opacity: 0.5; }
+  .gate-title { font-size: 16px; font-weight: 600; color: var(--fg); }
+  .gate-desc { font-size: 13px; color: var(--fg-secondary); max-width: 400px; line-height: 1.6; }
+  .gate-checklist {
+    display: flex; flex-direction: column; gap: 8px;
+    background: var(--bg-surface); border: 1px solid var(--border-subtle);
+    border-radius: var(--radius); padding: 16px 20px; min-width: 280px;
+    text-align: left;
+  }
+  .gate-item {
+    display: flex; align-items: center; gap: 10px;
+    font-size: 13px; color: var(--fg-tertiary);
+  }
+  .gate-item.ok { color: var(--fg-secondary); }
+  .gate-status { font-weight: 700; width: 16px; text-align: center; }
+  .gate-item.ok .gate-status { color: #22c55e; }
+  .gate-item:not(.ok) .gate-status { color: #ef4444; }
+  .gate-actions { display: flex; gap: 8px; margin-top: 8px; }
+  .gate-btn {
+    padding: 8px 20px; border-radius: var(--radius-sm);
+    font-size: 13px; font-weight: 500;
+    border: 1px solid var(--border); background: var(--bg-surface);
+    color: var(--fg-secondary); cursor: pointer;
+  }
+  .gate-btn:hover { background: var(--bg-surface-hover); }
+  .gate-btn.primary {
+    background: var(--accent); color: white; border-color: var(--accent);
+  }
+  .gate-btn.primary:hover { background: var(--accent-hover); }
+  .gate-spinner {
+    width: 32px; height: 32px;
+    border: 3px solid var(--border-subtle);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: gate-spin 0.8s linear infinite;
+  }
+  .gate-msg { font-size: 13px; color: var(--fg-tertiary); }
+  @keyframes gate-spin { to { transform: rotate(360deg); } }
+
   .audio-page {
     flex: 1;
     display: flex;
