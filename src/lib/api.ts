@@ -27,8 +27,16 @@ export async function deleteModel(path: string) {
   return invoke<void>("delete_model", { path });
 }
 
-export async function startEngine(modelPath: string, gpuLayers: number, port: number, host?: string, apiKey?: string) {
-  return invoke<string>("start_engine", { modelPath, gpuLayers, port, host: host ?? null, apiKey: apiKey ?? null });
+export async function startEngine(
+  modelPath: string, gpuLayers: number, port: number,
+  host?: string, apiKey?: string,
+  contextLength?: number, threads?: number,
+) {
+  return invoke<string>("start_engine", {
+    modelPath, gpuLayers, port,
+    host: host ?? null, apiKey: apiKey ?? null,
+    contextLength: contextLength ?? null, threads: threads ?? null,
+  });
 }
 
 export async function stopEngine() {

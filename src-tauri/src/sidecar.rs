@@ -37,22 +37,14 @@ impl SidecarManager {
         gpu_layers: i32,
         host: Option<String>,
         api_key: Option<String>,
+        context_length: Option<u32>,
+        threads: Option<u32>,
     ) -> Result<(), String> {
         let bind_host = host.unwrap_or_else(|| "127.0.0.1".into());
-        let mut args = vec![
-            "--model".into(),
-            model_path.to_str().ok_or("Invalid model path")?.to_string(),
-            "--host".into(),
-            bind_host.clone(),
-            "--port".into(),
-            self.port.to_string(),
-            "--n-gpu-layers".into(),
-            gpu_layers.to_string(),
-        ];
-        if let Some(ref key) = api_key {
-            args.push("--api-key".into());
-            args.push(key.clone());
-        }
+        let args = build_llama_args(
+            &model_path, &bind_host, self.port, gpu_layers,
+            api_key.as_deref(), context_length, threads,
+        );
         let engine_path = crate::engine_installer::get_engine_path()?;
         self.spawn_process(&engine_path, &args)?;
         self.host = bind_host;
@@ -60,6 +52,45 @@ impl SidecarManager {
         Ok(())
     }
 
+}
+
+fn build_llama_args(
+    model_path: &Path,
+    host: &str,
+    port: u16,
+    gpu_layers: i32,
+    api_key: Option<&str>,
+    context_length: Option<u32>,
+    threads: Option<u32>,
+) -> Vec<String> {
+    let mut args = vec![
+        "--model".into(),
+        model_path.to_string_lossy().to_string(),
+        "--host".into(),
+        host.into(),
+        "--port".into(),
+        port.to_string(),
+        "--n-gpu-layers".into(),
+        gpu_layers.to_string(),
+    ];
+    if let Some(key) = api_key {
+        args.push("--api-key".into());
+        args.push(key.into());
+    }
+    if let Some(ctx) = context_length {
+        args.push("--ctx-size".into());
+        args.push(ctx.to_string());
+    }
+    if let Some(t) = threads {
+        if t > 0 {
+            args.push("--threads".into());
+            args.push(t.to_string());
+        }
+    }
+    args
+}
+
+impl SidecarManager {
     pub fn spawn_process(&mut self, program: &Path, args: &[String]) -> Result<(), String> {
         self.stop();
         let mut cmd = Command::new(program);
@@ -257,6 +288,40 @@ mod tests {
         let repeated = format!("{INKLING_LOG}0.00.815.043 E llama_model_load: error loading model: check_tensor_dims: tensor 'blk.24.attn_q.weight' not found\n");
         let msg = describe_exit(Some(1), &repeated);
         assert_eq!(msg.matches("blk.24.attn_q.weight").count(), 1, "duplicates not removed: {msg}");
+    }
+
+    #[test]
+    fn args_include_ctx_and_threads_when_set() {
+        let args = build_llama_args(
+            Path::new("model.gguf"), "127.0.0.1", 7860, -1, None,
+            Some(8192), Some(4),
+        );
+        assert!(args.contains(&"--ctx-size".to_string()), "missing --ctx-size: {args:?}");
+        assert!(args.contains(&"8192".to_string()), "missing 8192: {args:?}");
+        assert!(args.contains(&"--threads".to_string()), "missing --threads: {args:?}");
+        assert!(args.contains(&"4".to_string()), "missing 4: {args:?}");
+    }
+
+    #[test]
+    fn args_omit_ctx_and_threads_when_none() {
+        let args = build_llama_args(
+            Path::new("model.gguf"), "127.0.0.1", 7860, 32, Some("secret"), None, None,
+        );
+        assert!(!args.iter().any(|a| a == "--ctx-size"), "should not have --ctx-size: {args:?}");
+        assert!(!args.iter().any(|a| a == "--threads"), "should not have --threads: {args:?}");
+        assert!(args.contains(&"--api-key".to_string()));
+        assert!(args.contains(&"secret".to_string()));
+        assert!(args.contains(&"32".to_string()));
+    }
+
+    #[test]
+    fn args_threads_zero_means_omit() {
+        let args = build_llama_args(
+            Path::new("model.gguf"), "127.0.0.1", 7860, -1, None,
+            Some(8192), Some(0),
+        );
+        assert!(args.contains(&"--ctx-size".to_string()));
+        assert!(!args.iter().any(|a| a == "--threads"), "threads=0 should omit --threads: {args:?}");
     }
 
     #[test]

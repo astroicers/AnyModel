@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tokio::io::AsyncWriteExt;
 
 const HF_API: &str = "https://huggingface.co/api";
@@ -126,7 +126,11 @@ where
     }
 
     let total = resp.content_length().unwrap_or(0);
-    let dest = dest_dir.join(filename);
+    let safe_name = Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or("invalid filename")?;
+    let dest = dest_dir.join(safe_name);
 
     let _ = std::fs::create_dir_all(dest_dir);
     let mut file = tokio::fs::File::create(&dest)

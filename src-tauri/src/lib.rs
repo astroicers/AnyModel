@@ -72,7 +72,7 @@ fn scan_models(state: State<AppState>) -> Result<ModelManifest, String> {
 
 #[tauri::command]
 fn set_models_dir(state: State<AppState>, path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
+    let p = validate_user_path(&path)?;
     if !p.exists() {
         std::fs::create_dir_all(&p).map_err(|e| format!("Cannot create directory: {e}"))?;
     }
@@ -157,8 +157,10 @@ fn delete_model(state: State<AppState>, path: String) -> Result<(), String> {
         return Err("檔案不存在".into());
     }
     let models_dir = state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))?;
-    let canonical = model_path.canonicalize().unwrap_or(model_path.clone());
-    let dir_canonical = models_dir.canonicalize().unwrap_or(models_dir.clone());
+    let canonical = model_path.canonicalize()
+        .map_err(|_| "無法解析檔案路徑".to_string())?;
+    let dir_canonical = models_dir.canonicalize()
+        .map_err(|_| "無法解析模型目錄路徑".to_string())?;
     if !canonical.starts_with(&dir_canonical) {
         return Err("只能刪除模型目錄內的檔案".into());
     }
@@ -173,11 +175,13 @@ async fn start_engine(
     port: u16,
     host: Option<String>,
     api_key: Option<String>,
+    context_length: Option<u32>,
+    threads: Option<u32>,
 ) -> Result<String, String> {
     {
         let mut mgr = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?;
         *mgr = SidecarManager::new(port);
-        mgr.spawn_llama_server(PathBuf::from(&model_path), gpu_layers, host, api_key)?;
+        mgr.spawn_llama_server(PathBuf::from(&model_path), gpu_layers, host, api_key, context_length, threads)?;
     }
     // Large models can take minutes to load; the lock is not held meanwhile.
     sidecar::wait_until_ready(&state.sidecar, std::time::Duration::from_secs(600)).await?;

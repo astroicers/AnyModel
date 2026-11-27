@@ -2,6 +2,7 @@
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
   import { engineStatus, engineFailure, lanMode, lanToken } from "../stores/engine";
   import { gpuStore, recommendationsStore, hardwareLoading } from "../stores/hardware";
+  import { savedPort, savedGpuLayers, savedContextLength, savedThreads } from "../stores/settings";
   import { open } from "@tauri-apps/plugin-dialog";
   import { listen } from "@tauri-apps/api/event";
   import { ablation, ablationRunning, openAblationPanel, closeAblationPanel, startAblation as runAblation } from "../stores/ablation";
@@ -85,18 +86,24 @@
     engineStarting = true;
     if (isTauri && model.path) {
       try {
-        const autoLayers = await api.calculateGpuLayers(model.size);
+        const port = $savedPort;
+        const layers = $savedGpuLayers;
+        const gpuLayers = layers === -1 || layers === 0
+          ? await api.calculateGpuLayers(model.size)
+          : layers;
         const host = $lanMode ? "0.0.0.0" : undefined;
         const apiKey = $lanMode ? $lanToken : undefined;
+        const contextLength = $savedContextLength || 8192;
+        const threads = $savedThreads || undefined;
         engineFailure.set("");
-        await api.startEngine(model.path, autoLayers, 7860, host, apiKey);
-        engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: autoLayers });
+        await api.startEngine(model.path, gpuLayers, port, host, apiKey, contextLength, threads);
+        engineStatus.set({ running: true, model: model.name, port, gpuLayers });
       } catch (e: any) {
         engineStatus.update((v) => ({ ...v, running: false }));
         engineError = `引擎啟動失敗：${String(e)}`;
       }
     } else {
-      engineStatus.set({ running: true, model: model.name, port: 7860, gpuLayers: -1 });
+      engineStatus.set({ running: true, model: model.name, port: $savedPort, gpuLayers: -1 });
     }
     engineStarting = false;
   }
@@ -105,7 +112,7 @@
     if (isTauri) {
       try { await api.stopEngine(); } catch {}
     }
-    engineStatus.set({ running: false, port: 7860, gpuLayers: -1 });
+    engineStatus.set({ running: false, port: $savedPort, gpuLayers: -1 });
   }
 
   let engineError = $state("");
