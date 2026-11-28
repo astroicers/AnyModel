@@ -10,6 +10,8 @@ export const engineStatus = writable<EngineStatus>({
 
 export const isEngineRunning = derived(engineStatus, ($s) => $s.running);
 
+export const runningModelId = writable<string | null>(null);
+
 /** Why the engine last stopped on its own; empty while it is healthy. */
 export const engineFailure = writable("");
 
@@ -26,6 +28,7 @@ export function watchEngine(intervalMs = 3000) {
       const s = await api.engineStatus();
       if (!s.running) {
         engineStatus.update((v) => ({ ...v, running: false }));
+        runningModelId.set(null);
         engineFailure.set(s.last_error ?? "引擎已停止");
       }
     } catch {}

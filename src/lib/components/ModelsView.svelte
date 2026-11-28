@@ -1,6 +1,6 @@
 <script lang="ts">
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
-  import { engineStatus, engineFailure, lanMode, lanToken } from "../stores/engine";
+  import { engineStatus, engineFailure, lanMode, lanToken, runningModelId } from "../stores/engine";
   import { gpuStore, recommendationsStore, hardwareLoading } from "../stores/hardware";
   import { savedPort, savedGpuLayers, savedContextLength, savedThreads } from "../stores/settings";
   import { open } from "@tauri-apps/plugin-dialog";
@@ -98,12 +98,15 @@
         engineFailure.set("");
         await api.startEngine(model.path, gpuLayers, port, host, apiKey, contextLength, threads);
         engineStatus.set({ running: true, model: model.name, port, gpuLayers });
+        runningModelId.set(model.id);
       } catch (e: any) {
         engineStatus.update((v) => ({ ...v, running: false }));
+        runningModelId.set(null);
         engineError = `引擎啟動失敗：${String(e)}`;
       }
     } else {
       engineStatus.set({ running: true, model: model.name, port: $savedPort, gpuLayers: -1 });
+      runningModelId.set(model.id);
     }
     engineStarting = false;
   }
@@ -113,6 +116,7 @@
       try { await api.stopEngine(); } catch {}
     }
     engineStatus.set({ running: false, port: $savedPort, gpuLayers: -1 });
+    runningModelId.set(null);
   }
 
   let engineError = $state("");
@@ -366,22 +370,22 @@
                 <span class="model-format">{model.format.toUpperCase()}</span>
               </div>
               <div class="model-actions">
-                {#if $activeModelId === model.id && $engineStatus.running}
+                {#if $runningModelId === model.id && $engineStatus.running}
                   <button class="btn-sm btn-danger" onclick={(e) => { e.stopPropagation(); stopEngine(); }}>
                     停止引擎
                   </button>
                 {/if}
-                {#if model.downloaded && !($activeModelId === model.id && $engineStatus.running)}
+                {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-accent" disabled={engineStarting} onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
                     {engineStarting ? "啟動中..." : "啟動"}
                   </button>
                 {/if}
-                {#if model.downloaded && !($activeModelId === model.id && $engineStatus.running)}
+                {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-ablate" disabled={$ablationRunning} onclick={(e) => { e.stopPropagation(); showAblationPanel(model); }}>
                     解除限制
                   </button>
                 {/if}
-                {#if model.downloaded && !($activeModelId === model.id && $engineStatus.running)}
+                {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-delete" onclick={(e) => { e.stopPropagation(); deleteModel(model); }}>
                     {deleteConfirm === model.id ? "確認刪除？" : "刪除"}
                   </button>
