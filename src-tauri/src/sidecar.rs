@@ -199,7 +199,8 @@ impl Drop for SidecarManager {
 
 /// Picks the error lines llama.cpp printed (falling back to the last lines).
 pub fn describe_exit(code: Option<i32>, log: &str) -> String {
-    let lines: Vec<&str> = log.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let clean = strip_ansi(log);
+    let lines: Vec<&str> = clean.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
     let mut picked: Vec<&str> = Vec::new();
     for l in lines.iter().copied().filter(|l| is_error_line(l)) {
         let msg = strip_log_prefix(l);
@@ -223,6 +224,25 @@ fn is_error_line(line: &str) -> bool {
     let l = line.to_ascii_lowercase();
     line.contains(" E ")
         || ["error", "fail", "assert", "abort", "out of memory", "exception"].iter().any(|k| l.contains(k))
+}
+
+fn strip_ansi(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if chars.next() == Some('[') {
+                for c2 in chars.by_ref() {
+                    if c2.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// "0.00.438.205 E llama_model_load: ..." -> "llama_model_load: ..."
