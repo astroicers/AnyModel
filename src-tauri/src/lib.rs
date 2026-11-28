@@ -148,6 +148,7 @@ fn add_model(state: State<AppState>, path: String) -> Result<ModelEntry, String>
         format: ext,
         path: listed.to_string_lossy().to_string(),
         sha256: None,
+        hf_repo_id: None,
     })
 }
 

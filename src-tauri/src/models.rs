@@ -10,6 +10,7 @@ pub struct ModelEntry {
     pub format: String,
     pub path: String,
     pub sha256: Option<String>,
+    pub hf_repo_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,6 +57,8 @@ pub fn scan_models_dir(dir: &Path) -> Vec<ModelEntry> {
 
         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
 
+        let hf_repo_id = read_hf_meta(&path);
+
         entries.push(ModelEntry {
             id: path_id(&path),
             name,
@@ -64,6 +67,7 @@ pub fn scan_models_dir(dir: &Path) -> Vec<ModelEntry> {
             format: ext,
             path: path.to_string_lossy().to_string(),
             sha256: None,
+            hf_repo_id,
         });
     }
 
@@ -72,6 +76,13 @@ pub fn scan_models_dir(dir: &Path) -> Vec<ModelEntry> {
 
 pub fn default_models_dir() -> PathBuf {
     crate::config::models_dir()
+}
+
+fn read_hf_meta(model_path: &Path) -> Option<String> {
+    let meta_path = model_path.with_extension("gguf.meta.json");
+    let content = std::fs::read_to_string(&meta_path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&content).ok()?;
+    v["hf_repo_id"].as_str().map(|s| s.to_string())
 }
 
 /// Same file, same id, so a list refresh keeps the UI's selection.

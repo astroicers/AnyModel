@@ -9,6 +9,7 @@ export interface ModelInfo {
   parameters: string;
   downloaded: boolean;
   path?: string;
+  hfRepoId?: string;
 }
 
 export interface ModelDownloadProgress {

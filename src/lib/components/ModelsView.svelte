@@ -44,6 +44,7 @@
         family: inferFamily(m.filename),
         parameters: "—",
         downloaded: true,
+        hfRepoId: m.hf_repo_id,
       })));
     });
   }
@@ -146,7 +147,7 @@
 
   function showAblationPanel(model: ModelInfo) {
     if (!model.path) return;
-    ablationHfId = "";
+    ablationHfId = model.hfRepoId ?? "";
     openAblationPanel(model.path);
   }
 
@@ -224,7 +225,7 @@
     hfSearching = false;
   }
 
-  async function downloadFromHf(file: api.HfGgufFile) {
+  async function downloadFromHf(file: api.HfGgufFile, repoId?: string) {
     downloading = { ...downloading, [file.filename]: { downloaded: 0, total: file.size } };
     try {
       const destPath = await api.downloadHfModel(file.download_url, file.filename);
@@ -242,6 +243,7 @@
         parameters: "—",
         downloaded: true,
         path: destPath,
+        hfRepoId: repoId,
       }]);
     } catch (e) {
       delete downloading[file.filename];
@@ -485,7 +487,7 @@
                         <span class="progress-text">{downloadPercent(file.filename)}%</span>
                       </div>
                     {:else}
-                      <button class="btn-sm btn-accent" onclick={() => downloadFromHf(file)}>
+                      <button class="btn-sm btn-accent" onclick={() => downloadFromHf(file, result.repo_id)}>
                         下載
                       </button>
                     {/if}

@@ -154,5 +154,23 @@ where
         .await
         .map_err(|e| format!("Flush error: {e}"))?;
 
+    if let Some(repo_id) = extract_hf_repo_id(url) {
+        let meta_path = dest.with_extension("gguf.meta.json");
+        let meta = serde_json::json!({ "hf_repo_id": repo_id });
+        let _ = std::fs::write(&meta_path, serde_json::to_string_pretty(&meta).unwrap_or_default());
+    }
+
     Ok(dest)
+}
+
+fn extract_hf_repo_id(url: &str) -> Option<String> {
+    let url = url.strip_prefix("https://huggingface.co/")?;
+    let rest = url.strip_prefix("http://huggingface.co/").unwrap_or(url);
+    let resolve_pos = rest.find("/resolve/")?;
+    let repo_id = &rest[..resolve_pos];
+    if repo_id.contains('/') {
+        Some(repo_id.to_string())
+    } else {
+        None
+    }
 }
