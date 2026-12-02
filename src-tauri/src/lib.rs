@@ -174,6 +174,7 @@ fn delete_model(state: State<AppState>, path: String) -> Result<(), String> {
 
 #[tauri::command]
 async fn start_engine(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     model_path: String,
     gpu_layers: i32,
@@ -188,8 +189,16 @@ async fn start_engine(
         *mgr = SidecarManager::new(port);
         mgr.spawn_llama_server(PathBuf::from(&model_path), gpu_layers, host, api_key, context_length, threads)?;
     }
-    // Large models can take minutes to load; the lock is not held meanwhile.
-    sidecar::wait_until_ready(&state.sidecar, std::time::Duration::from_secs(600)).await?;
+    let app_handle = app.clone();
+    sidecar::wait_until_ready_with_progress(
+        &state.sidecar,
+        std::time::Duration::from_secs(600),
+        move |progress| {
+            let _ = app_handle.emit("engine-loading-progress", serde_json::json!({
+                "progress": progress,
+            }));
+        },
+    ).await?;
     let base = state.sidecar.lock().map_err(|e| format!("Lock error: {e}"))?.api_base();
     Ok(base)
 }
