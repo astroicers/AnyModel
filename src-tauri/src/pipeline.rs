@@ -66,6 +66,7 @@ pub async fn run_wan_generate(
     height: u32,
     num_frames: u32,
     negative_prompt: &str,
+    model: &str,
     on_progress: impl Fn(PipelineProgress),
 ) -> Result<PipelineProgress, String> {
     let script = scripts_dir().join("wan_generate.py");
@@ -83,6 +84,10 @@ pub async fn run_wan_generate(
     if !negative_prompt.is_empty() {
         args.push("--negative");
         args.push(negative_prompt);
+    }
+    if !model.is_empty() {
+        args.push("--model");
+        args.push(model);
     }
 
     run_script(script.to_str().unwrap_or(""), &args, on_progress).await

@@ -21,6 +21,7 @@ def main():
     height = 720
     num_frames = 16
     negative_prompt = ""
+    model_id = "Wan-AI/Wan2.1-T2V-1.3B-Diffusers"
 
     i = 3
     while i < len(sys.argv):
@@ -34,6 +35,8 @@ def main():
             num_frames = int(sys.argv[i + 1]); i += 2
         elif sys.argv[i] == "--negative" and i + 1 < len(sys.argv):
             negative_prompt = sys.argv[i + 1]; i += 2
+        elif sys.argv[i] == "--model" and i + 1 < len(sys.argv):
+            model_id = sys.argv[i + 1]; i += 2
         else:
             i += 1
 
@@ -52,9 +55,9 @@ def main():
         device = "cuda" if torch.cuda.is_available() else "cpu"
         dtype = torch.float16 if device == "cuda" else torch.float32
 
-        emit({"status": "loading", "progress": 10, "message": f"Loading pipeline on {device}..."})
+        emit({"status": "loading", "progress": 10, "message": f"Loading {model_id.split('/')[-1]} on {device}..."})
         pipe = WanPipeline.from_pretrained(
-            "Wan-AI/Wan2.1-T2V-14B-Diffusers",
+            model_id,
             torch_dtype=dtype,
         ).to(device)
 

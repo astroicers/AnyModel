@@ -1,6 +1,5 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
-  import { save } from "@tauri-apps/plugin-dialog";
   import * as api from "../api";
   import Icon from "./Icon.svelte";
   import PythonSetupButton from "./PythonSetupButton.svelte";
@@ -10,9 +9,10 @@
 
   let prompt = $state("");
   let negativePrompt = $state("");
-  let resolution = $state("720p");
-  let duration = $state(4);
-  let steps = $state(30);
+  let resolution = $state("480p");
+  let duration = $state(2);
+  let steps = $state(20);
+  let model = $state("Wan-AI/Wan2.1-T2V-1.3B-Diffusers");
   let generating = $state(false);
   let progress = $state(0);
   let statusMessage = $state("");
@@ -20,27 +20,32 @@
   let outputPath = $state("");
 
   const resolutions: Record<string, { w: number; h: number; label: string }> = {
-    "480p": { w: 854, h: 480, label: "480p (854x480)" },
-    "720p": { w: 1280, h: 720, label: "720p (1280x720)" },
-    "1080p": { w: 1920, h: 1080, label: "1080p (1920x1080)" },
+    "480p": { w: 848, h: 480, label: "480p (848×480)" },
+    "720p": { w: 1280, h: 720, label: "720p (1280×720)" },
+    "1080p": { w: 1920, h: 1088, label: "1080p (1920×1088)" },
   };
 
+  const models = [
+    { id: "Wan-AI/Wan2.1-T2V-1.3B-Diffusers", name: "Wan 1.3B (輕量, ≤12GB)" },
+    { id: "Wan-AI/Wan2.1-T2V-14B-Diffusers", name: "Wan 14B (完整, ≥24GB)" },
+  ];
+
   const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
+
+  let videoOutputDir = $state("");
+
+  $effect(() => {
+    if (isTauri) {
+      api.getDataPaths().then(p => { videoOutputDir = p.data_root + "\\Videos"; }).catch(() => {});
+    }
+  });
 
   async function generate() {
     if (!prompt.trim() || generating) return;
 
-    let savePath: string | null = null;
-    if (isTauri) {
-      savePath = await save({
-        title: "儲存影片",
-        defaultPath: "output.mp4",
-        filters: [{ name: "Video", extensions: ["mp4"] }],
-      });
-      if (!savePath) return;
-    } else {
-      savePath = "output.mp4";
-    }
+    const dir = videoOutputDir || "Videos";
+    const ts = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const savePath = `${dir}\\anymodel_video_${ts}.mp4`;
 
     generating = true;
     progress = 0;
@@ -68,6 +73,7 @@
         res.h,
         numFrames,
         negativePrompt,
+        model,
       );
       outputPath = (result as { output?: string }).output ?? savePath;
       statusMessage = "生成完成";
@@ -144,6 +150,15 @@
           class="prompt-textarea small"
           rows="2"
         ></textarea>
+      </div>
+
+      <div class="control-group">
+        <label class="control-label" for="v-model">模型</label>
+        <select id="v-model" bind:value={model} class="select-input">
+          {#each models as m}
+            <option value={m.id}>{m.name}</option>
+          {/each}
+        </select>
       </div>
 
       <div class="control-row">

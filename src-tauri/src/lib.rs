@@ -309,6 +309,7 @@ async fn run_wan_generate(
     height: u32,
     num_frames: u32,
     negative_prompt: String,
+    model: String,
 ) -> Result<serde_json::Value, String> {
     if width == 0 || width > 1920 || height == 0 || height > 1920 {
         return Err("Resolution must be between 1 and 1920".into());
@@ -327,6 +328,7 @@ async fn run_wan_generate(
         height,
         num_frames,
         &negative_prompt,
+        &model,
         |prog| {
             let _ = app.emit("pipeline-progress", &prog);
         },
