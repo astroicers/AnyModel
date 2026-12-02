@@ -1274,6 +1274,36 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_sql::Builder::new()
+            .add_migrations("sqlite:anymodel.db", vec![
+                tauri_plugin_sql::Migration {
+                    version: 1,
+                    description: "create conversations and messages tables",
+                    kind: tauri_plugin_sql::MigrationKind::Up,
+                    sql: r#"
+                        CREATE TABLE IF NOT EXISTS conversations (
+                            id TEXT PRIMARY KEY,
+                            title TEXT NOT NULL DEFAULT '新對話',
+                            created_at INTEGER NOT NULL,
+                            updated_at INTEGER NOT NULL
+                        );
+                        CREATE TABLE IF NOT EXISTS messages (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                            role TEXT NOT NULL,
+                            content TEXT NOT NULL DEFAULT '',
+                            thinking TEXT,
+                            token_count INTEGER,
+                            tokens_per_sec REAL,
+                            duration REAL,
+                            created_at INTEGER NOT NULL,
+                            seq INTEGER NOT NULL
+                        );
+                        CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, seq);
+                    "#,
+                },
+            ])
+            .build())
         .setup(|app| {
             let mut webview_dir = config::webview_dir();
             if let Some(old) = dirs_next::data_local_dir() {

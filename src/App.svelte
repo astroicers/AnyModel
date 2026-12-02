@@ -13,9 +13,11 @@
   import { initHardware, hardwareLoading, hardwareError } from "./lib/stores/hardware";
   import { initPython, pythonLoading, pythonError } from "./lib/stores/python";
   import { watchEngine } from "./lib/stores/engine";
+  import { initChat } from "./lib/stores/chat";
 
   initHardware();
   initPython();
+  initChat();
   watchEngine();
 
   let timedOut = $state(false);
