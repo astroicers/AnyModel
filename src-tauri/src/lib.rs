@@ -20,12 +20,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{Emitter, State};
 
-fn validate_user_path(path: &str) -> Result<PathBuf, String> {
-    let p = PathBuf::from(path);
-    let canonical = p.canonicalize().map_err(|_| format!("Path not found: {path}"))?;
+fn strip_verbatim(p: &Path) -> std::borrow::Cow<'_, Path> {
+    let s = p.to_string_lossy();
+    if s.starts_with(r"\\?\") {
+        std::borrow::Cow::Owned(PathBuf::from(&s[4..]))
+    } else {
+        std::borrow::Cow::Borrowed(p)
+    }
+}
+
+fn check_allowed(canonical: &Path) -> Result<(), String> {
+    let canonical = strip_verbatim(canonical);
     if let Some(home) = dirs_next::home_dir() {
-        if canonical.starts_with(&home) {
-            return Ok(canonical);
+        let home = strip_verbatim(&home);
+        if canonical.starts_with(home.as_ref()) {
+            return Ok(());
         }
     }
     for drive in &["C:\\", "D:\\", "E:\\", "F:\\"] {
@@ -40,10 +49,31 @@ fn validate_user_path(path: &str) -> Result<PathBuf, String> {
             {
                 return Err("Access to system directories is not allowed".into());
             }
-            return Ok(canonical);
+            return Ok(());
         }
     }
     Err("Path is outside allowed directories".into())
+}
+
+fn validate_user_path(path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path);
+    let canonical = p.canonicalize().map_err(|_| format!("Path not found: {path}"))?;
+    let canonical = strip_verbatim(&canonical).into_owned();
+    check_allowed(&canonical)?;
+    Ok(canonical)
+}
+
+fn validate_new_file_path(path: &str) -> Result<PathBuf, String> {
+    let p = PathBuf::from(path);
+    let parent = p.parent().ok_or_else(|| format!("Invalid path: {path}"))?;
+    let filename = p.file_name().ok_or_else(|| format!("Invalid filename: {path}"))?;
+    let canonical_parent = parent
+        .canonicalize()
+        .map_err(|_| format!("Parent directory not found: {}", parent.display()))?;
+    let canonical_parent = strip_verbatim(&canonical_parent).into_owned();
+    let canonical = canonical_parent.join(filename);
+    check_allowed(&canonical)?;
+    Ok(canonical)
 }
 
 struct AppState {
@@ -1162,10 +1192,11 @@ fn agent_read_file(path: String) -> Result<String, String> {
 
 #[tauri::command]
 fn agent_write_file(path: String, content: String) -> Result<(), String> {
-    let p = validate_user_path(&path)?;
-    if let Some(parent) = p.parent() {
-        let _ = std::fs::create_dir_all(parent);
+    let raw = PathBuf::from(&path);
+    if let Some(parent) = raw.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("無法建立目錄: {e}"))?;
     }
+    let p = validate_new_file_path(&path)?;
     std::fs::write(&p, &content).map_err(|e| format!("寫入失敗: {e}"))
 }
 

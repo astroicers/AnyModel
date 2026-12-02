@@ -137,9 +137,27 @@ Reply ONLY with the JSON array, no markdown fences.`;
     const data = await res.json();
     const content = data.choices?.[0]?.message?.content || "[]";
 
-    const jsonMatch = content.match(/\[[\s\S]*\]/);
-    if (!jsonMatch) throw new Error("模型未回傳有效計畫");
-    return JSON.parse(jsonMatch[0]);
+    let parsed: unknown;
+    const arrayMatch = content.match(/\[[\s\S]*\]/);
+    if (arrayMatch) {
+      parsed = JSON.parse(arrayMatch[0]);
+    } else {
+      const objMatch = content.match(/\{[\s\S]*\}/);
+      if (objMatch) {
+        parsed = [JSON.parse(objMatch[0])];
+      } else {
+        throw new Error("模型未回傳有效計畫");
+      }
+    }
+    const steps = Array.isArray(parsed) ? parsed : [parsed];
+    return steps.map((s: Record<string, string>) => ({
+      type: s.type || "write",
+      description: s.description || s.desc || "執行步驟",
+      code: s.code || "",
+      language: s.language || "powershell",
+      path: s.path || "",
+      content: s.content || "",
+    }));
   }
 
   function formatSize(bytes: number): string {
