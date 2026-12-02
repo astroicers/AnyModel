@@ -274,8 +274,9 @@ export async function runWanGenerate(
   height: number,
   numFrames: number,
   negativePrompt: string,
+  model: string,
 ) {
   return invoke<Record<string, unknown>>("run_wan_generate", {
-    prompt, outputPath, steps, width, height, numFrames, negativePrompt,
+    prompt, outputPath, steps, width, height, numFrames, negativePrompt, model,
   });
 }
