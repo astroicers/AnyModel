@@ -11,26 +11,32 @@ export interface PythonEnvInfo {
 
 export const pythonEnvStore = writable<PythonEnvInfo | null>(null);
 export const pythonLoading = writable(true);
+export const pythonError = writable("");
 
-let initialized = false;
+let initRunning = false;
 
 export async function initPython() {
-  if (initialized) return;
-  initialized = true;
+  if (initRunning) return;
+  initRunning = true;
 
   const isTauri =
     typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
   if (!isTauri) {
     pythonLoading.set(false);
+    initRunning = false;
     return;
   }
 
+  pythonError.set("");
   const api = await import("../api");
   try {
     const status = await api.checkPythonEnv();
     pythonEnvStore.set(status);
-  } catch {}
+  } catch (e) {
+    pythonError.set(`Python 環境偵測失敗: ${e}`);
+  }
   pythonLoading.set(false);
+  initRunning = false;
 }
 
 async function refreshPythonQuietly() {
