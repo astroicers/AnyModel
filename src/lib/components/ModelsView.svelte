@@ -274,6 +274,16 @@
     if (!d || d.total === 0) return 0;
     return Math.round((d.downloaded / d.total) * 100);
   }
+
+  function downloadDisplay(filename: string): { text: string; percent: number } {
+    const d = downloading[filename];
+    if (!d) return { text: "0%", percent: 0 };
+    if (d.total === 0) {
+      return { text: `已下載 ${formatBytes(d.downloaded)}`, percent: 0 };
+    }
+    const pct = Math.round((d.downloaded / d.total) * 100);
+    return { text: `${pct}%`, percent: pct };
+  }
 </script>
 
 <div class="models-page">
@@ -501,11 +511,12 @@
                     <span class="hf-filename">{file.filename}</span>
                     <span class="hf-filesize">{formatBytes(file.size)}</span>
                     {#if downloading[file.filename]}
+                      {@const dd = downloadDisplay(file.filename)}
                       <div class="download-progress">
                         <div class="progress-bar">
-                          <div class="progress-fill" style="width: {downloadPercent(file.filename)}%"></div>
+                          <div class="progress-fill" style="width: {dd.percent}%"></div>
                         </div>
-                        <span class="progress-text">{downloadPercent(file.filename)}%</span>
+                        <span class="progress-text">{dd.text}</span>
                         <button class="btn-sm btn-cancel" onclick={() => cancelDownload(file.filename)}>取消</button>
                       </div>
                     {:else}
