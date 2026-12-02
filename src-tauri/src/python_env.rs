@@ -140,7 +140,7 @@ fn parse_pip_freeze(text: &str) -> Vec<String> {
         .filter_map(|l| l.split(['=', ' ', '@']).next())
         .map(str::trim)
         .filter(|n| !n.is_empty())
-        .map(str::to_string)
+        .map(|n| n.to_lowercase())
         .collect()
 }
 
