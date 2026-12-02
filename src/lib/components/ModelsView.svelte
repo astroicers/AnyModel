@@ -84,7 +84,7 @@
 
   async function startEngine(model: ModelInfo) {
     engineError = "";
-    engineStarting = true;
+    engineStartingId = model.id;
     if (isTauri && model.path) {
       try {
         const port = $savedPort;
@@ -109,7 +109,7 @@
       engineStatus.set({ running: true, model: model.name, port: $savedPort, gpuLayers: -1 });
       runningModelId.set(model.id);
     }
-    engineStarting = false;
+    engineStartingId = null;
   }
 
   async function stopEngine() {
@@ -121,7 +121,7 @@
   }
 
   let engineError = $state("");
-  let engineStarting = $state(false);
+  let engineStartingId = $state<string | null>(null);
   let deleteConfirm = $state<string | null>(null);
 
   // Ablation (heretic)
@@ -378,8 +378,8 @@
                   </button>
                 {/if}
                 {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
-                  <button class="btn-sm btn-accent" disabled={engineStarting} onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
-                    {engineStarting ? "啟動中..." : "啟動"}
+                  <button class="btn-sm btn-accent" disabled={engineStartingId !== null} onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
+                    {engineStartingId === model.id ? "啟動中..." : "啟動"}
                   </button>
                 {/if}
                 {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
