@@ -29,6 +29,7 @@
   let transcribeModel = $state("base");
   let transcriptText = $state("");
   let transcriptSegments = $state<{ start: number; end: number; text: string }[]>([]);
+  let transcribeCompleted = $state(0);
 
   const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
 
@@ -84,6 +85,7 @@
     errorMessage = "";
     transcriptText = "";
     transcriptSegments = [];
+    transcribeCompleted = 0;
 
     const unlisten = await listen<{ progress?: number; message?: string }>(
       "pipeline-progress",
@@ -98,6 +100,7 @@
       const data = result as { text?: string; segments?: { start: number; end: number; text: string }[] };
       transcriptText = data.text ?? "";
       transcriptSegments = data.segments ?? [];
+      transcribeCompleted++;
       statusMessage = "辨識完成";
       progress = 100;
     } catch (err) {
@@ -307,6 +310,11 @@
                 {/each}
               </div>
             {/if}
+          </div>
+        {:else if transcribeCompleted > 0}
+          <div class="transcript-result">
+            <h3>辨識結果</h3>
+            <p class="no-speech">未偵測到語音內容</p>
           </div>
         {:else}
           <div class="result-empty">
@@ -724,5 +732,12 @@
   .seg-text {
     color: var(--fg-secondary);
     line-height: 1.5;
+  }
+
+  .no-speech {
+    font-size: 14px;
+    color: var(--fg-tertiary);
+    padding: 16px;
+    text-align: center;
   }
 </style>
