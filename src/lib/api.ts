@@ -232,6 +232,10 @@ export async function runImageGenerate(
   });
 }
 
+export async function readImageBase64(path: string): Promise<string> {
+  return invoke<string>("read_image_base64", { path });
+}
+
 // --- Agent ---
 
 export async function agentReadFile(path: string) {
