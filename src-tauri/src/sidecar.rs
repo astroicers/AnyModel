@@ -261,6 +261,18 @@ fn strip_log_prefix(line: &str) -> &str {
 /// Waits until /health answers 200, the engine exits, or `timeout` passes.
 /// The lock is only held for short checks so the UI stays responsive.
 pub async fn wait_until_ready(mgr: &Mutex<SidecarManager>, timeout: Duration) -> Result<(), String> {
+    wait_until_ready_with_progress(mgr, timeout, |_| {}).await
+}
+
+/// Like `wait_until_ready`, but calls `on_progress(0.0..=1.0)` while loading.
+pub async fn wait_until_ready_with_progress<F>(
+    mgr: &Mutex<SidecarManager>,
+    timeout: Duration,
+    on_progress: F,
+) -> Result<(), String>
+where
+    F: Fn(f32) + Send,
+{
     let lock = || mgr.lock().map_err(|e| format!("Lock error: {e}"));
     let url = lock()?.health_url();
     let client = reqwest::Client::builder()
@@ -269,6 +281,7 @@ pub async fn wait_until_ready(mgr: &Mutex<SidecarManager>, timeout: Duration) ->
         .build()
         .map_err(|e| e.to_string())?;
     let deadline = Instant::now() + timeout;
+    on_progress(0.0);
     loop {
         let exited = lock()?.poll_exit();
         if let Some(drain) = exited {
@@ -279,7 +292,13 @@ pub async fn wait_until_ready(mgr: &Mutex<SidecarManager>, timeout: Duration) ->
         }
         if let Ok(resp) = client.get(&url).send().await {
             if resp.status().is_success() {
+                on_progress(1.0);
                 return Ok(());
+            }
+            if let Ok(body) = resp.json::<serde_json::Value>().await {
+                if let Some(p) = body.get("progress").and_then(|v| v.as_f64()) {
+                    on_progress(p as f32);
+                }
             }
         }
         if Instant::now() >= deadline {

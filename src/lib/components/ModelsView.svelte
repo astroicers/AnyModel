@@ -56,8 +56,12 @@
       const unlisten = listen<{ filename: string; downloaded: number; total: number }>("download-progress", (e) => {
         downloading = { ...downloading, [e.payload.filename]: { downloaded: e.payload.downloaded, total: e.payload.total } };
       });
+      const unlistenEngine = listen<{ progress: number }>("engine-loading-progress", (e) => {
+        engineLoadingProgress = Math.round(e.payload.progress * 100);
+      });
       return () => {
         unlisten.then((f) => f()).catch(() => {});
+        unlistenEngine.then((f) => f()).catch(() => {});
       };
     }
   });
@@ -85,6 +89,7 @@
   async function startEngine(model: ModelInfo) {
     engineError = "";
     engineStartingId = model.id;
+    engineLoadingProgress = 0;
     if (isTauri && model.path) {
       try {
         const port = $savedPort;
@@ -110,6 +115,7 @@
       runningModelId.set(model.id);
     }
     engineStartingId = null;
+    engineLoadingProgress = null;
   }
 
   async function stopEngine() {
@@ -122,6 +128,7 @@
 
   let engineError = $state("");
   let engineStartingId = $state<string | null>(null);
+  let engineLoadingProgress = $state<number | null>(null);
   let deleteConfirm = $state<string | null>(null);
 
   // Ablation (heretic)
@@ -389,7 +396,11 @@
                 {/if}
                 {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-accent" disabled={engineStartingId !== null} onclick={(e) => { e.stopPropagation(); startEngine(model); }}>
-                    {engineStartingId === model.id ? "啟動中..." : "啟動"}
+                    {#if engineStartingId === model.id}
+                      {engineLoadingProgress !== null && engineLoadingProgress > 0 ? `載入 ${engineLoadingProgress}%` : "啟動中..."}
+                    {:else}
+                      啟動
+                    {/if}
                   </button>
                 {/if}
                 {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
