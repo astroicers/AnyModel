@@ -166,6 +166,7 @@ fn delete_model(state: State<AppState>, path: String) -> Result<(), String> {
     if !canonical.starts_with(&dir_canonical) {
         return Err("只能刪除模型目錄內的檔案".into());
     }
+    models::delete_sidecar(&canonical);
     std::fs::remove_file(&canonical).map_err(|e| format!("刪除失敗: {e}"))
 }
 

@@ -85,6 +85,11 @@ fn read_hf_meta(model_path: &Path) -> Option<String> {
     v["hf_repo_id"].as_str().map(|s| s.to_string())
 }
 
+pub fn delete_sidecar(model_path: &Path) {
+    let meta = model_path.with_extension("gguf.meta.json");
+    let _ = std::fs::remove_file(&meta);
+}
+
 /// Same file, same id, so a list refresh keeps the UI's selection.
 pub fn path_id(path: &Path) -> String {
     use std::hash::{Hash, Hasher};
@@ -97,6 +102,32 @@ pub fn path_id(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delete_sidecar_removes_meta_json() {
+        let d = std::env::temp_dir().join(format!("anymodel-sidecar-del-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let model = d.join("test-Q4_K_M.gguf");
+        std::fs::write(&model, b"GGUF").unwrap();
+        let meta = d.join("test-Q4_K_M.gguf.meta.json");
+        std::fs::write(&meta, r#"{"hf_repo_id":"org/repo"}"#).unwrap();
+        assert!(meta.exists());
+        delete_sidecar(&model);
+        assert!(!meta.exists(), "sidecar should be deleted");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn delete_sidecar_ok_when_no_meta() {
+        let d = std::env::temp_dir().join(format!("anymodel-sidecar-nop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let model = d.join("local-model.gguf");
+        std::fs::write(&model, b"GGUF").unwrap();
+        delete_sidecar(&model);
+        let _ = std::fs::remove_dir_all(d);
+    }
 
     /// Refreshing the list must not change ids, or the UI loses track of the
     /// running model and any open panel.
