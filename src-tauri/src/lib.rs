@@ -1191,6 +1191,14 @@ fn agent_read_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+fn read_image_base64(path: String) -> Result<String, String> {
+    let p = validate_user_path(&path)?;
+    let bytes = std::fs::read(&p).map_err(|e| format!("讀取失敗: {e}"))?;
+    use base64::Engine;
+    Ok(base64::engine::general_purpose::STANDARD.encode(&bytes))
+}
+
+#[tauri::command]
 fn agent_write_file(path: String, content: String) -> Result<(), String> {
     let raw = PathBuf::from(&path);
     if let Some(parent) = raw.parent() {
@@ -1388,6 +1396,7 @@ pub fn run() {
             check_engine,
             install_engine,
             run_image_generate,
+            read_image_base64,
             agent_read_file,
             agent_write_file,
             agent_list_dir,

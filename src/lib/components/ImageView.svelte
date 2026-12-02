@@ -19,7 +19,7 @@
   let isGenerating = $state(false);
   let progressPct = $state(0);
   let progressMsg = $state("");
-  let generatedImages = $state<string[]>([]);
+  let generatedImages = $state<{ path: string; dataUrl: string }[]>([]);
   let error = $state("");
   let outputDir = $state("");
 
@@ -71,7 +71,16 @@
       );
       const files = (result as any).output_files as string[] | undefined;
       if (files && files.length > 0) {
-        generatedImages = files;
+        const loaded: { path: string; dataUrl: string }[] = [];
+        for (const f of files) {
+          try {
+            const b64 = await api.readImageBase64(f);
+            loaded.push({ path: f, dataUrl: `data:image/png;base64,${b64}` });
+          } catch {
+            loaded.push({ path: f, dataUrl: "" });
+          }
+        }
+        generatedImages = loaded;
       }
     } catch (e: unknown) {
       error = String(e);
@@ -224,8 +233,12 @@
         <div class="image-grid">
           {#each generatedImages as img}
             <div class="image-card">
-              <img src="https://asset.localhost/{img}" alt="Generated" />
-              <span class="image-path">{img.split(/[/\\]/).pop()}</span>
+              {#if img.dataUrl}
+                <img src={img.dataUrl} alt="Generated" />
+              {:else}
+                <div class="img-error">圖片載入失敗</div>
+              {/if}
+              <span class="image-path">{img.path.split(/[/\\]/).pop()}</span>
             </div>
           {/each}
         </div>
@@ -446,6 +459,7 @@
     background: var(--bg-surface);
   }
   .image-card img { width: 100%; display: block; }
+  .img-error { padding: 40px; text-align: center; color: var(--fg-tertiary); font-size: 13px; }
   .image-path {
     display: block;
     padding: 8px 12px;
