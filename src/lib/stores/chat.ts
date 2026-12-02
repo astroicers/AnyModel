@@ -1,5 +1,13 @@
 import { writable, derived, get } from "svelte/store";
-import { persistedWritable } from "./persist";
+import {
+  loadConversations,
+  saveConversation,
+  saveMessage,
+  updateMessage,
+  deleteConversationDb,
+  updateConversationTitle,
+  migrateFromLocalStorage,
+} from "./chatDb";
 
 export interface ChatMessage {
   role: "user" | "assistant";
@@ -32,13 +40,47 @@ function newConversation(): Conversation {
   };
 }
 
-export const conversations = persistedWritable<Conversation[]>("anymodel:conversations", []);
-export const activeConversationId = persistedWritable<string>("anymodel:activeConvId", "");
+export const conversations = writable<Conversation[]>([]);
+export const activeConversationId = writable<string>("");
+export const chatReady = writable(false);
 
 export const activeConversation = derived(
   [conversations, activeConversationId],
   ([$convs, $id]) => $convs.find((c) => c.id === $id) ?? null,
 );
+
+const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
+
+export async function initChat() {
+  if (!isTauri) {
+    chatReady.set(true);
+    return;
+  }
+  try {
+    await migrateFromLocalStorage();
+    const convs = await loadConversations();
+    conversations.set(convs);
+    if (convs.length) {
+      activeConversationId.set(convs[0].id);
+    }
+  } catch (e) {
+    console.error("Failed to load chat from SQLite, falling back to localStorage:", e);
+    fallbackFromLocalStorage();
+  }
+  chatReady.set(true);
+}
+
+function fallbackFromLocalStorage() {
+  try {
+    const raw = localStorage.getItem("anymodel:conversations");
+    if (raw) {
+      const convs: Conversation[] = JSON.parse(raw);
+      conversations.set(convs);
+      const idRaw = localStorage.getItem("anymodel:activeConvId");
+      if (idRaw) activeConversationId.set(JSON.parse(idRaw));
+    }
+  } catch {}
+}
 
 export function ensureConversation() {
   const convs = get(conversations);
@@ -47,6 +89,7 @@ export function ensureConversation() {
     const conv = newConversation();
     conversations.set([conv, ...convs]);
     activeConversationId.set(conv.id);
+    if (isTauri) saveConversation(conv).catch(console.error);
   }
 }
 
@@ -54,6 +97,7 @@ export function createConversation() {
   const conv = newConversation();
   conversations.update((list) => [conv, ...list]);
   activeConversationId.set(conv.id);
+  if (isTauri) saveConversation(conv).catch(console.error);
 }
 
 export function switchConversation(id: string) {
@@ -68,6 +112,7 @@ export function deleteConversation(id: string) {
   } else {
     createConversation();
   }
+  if (isTauri) deleteConversationDb(id).catch(console.error);
 }
 
 export function pushMessage(msg: ChatMessage) {
@@ -79,7 +124,16 @@ export function pushMessage(msg: ChatMessage) {
       const title = c.messages.length === 0 && msg.role === "user"
         ? msg.content.slice(0, 30) + (msg.content.length > 30 ? "..." : "")
         : c.title;
-      return { ...c, messages: msgs, title, updatedAt: Date.now() };
+      const updatedAt = Date.now();
+      const updated = { ...c, messages: msgs, title, updatedAt };
+      if (isTauri) {
+        const seq = msgs.length - 1;
+        saveMessage(id, seq, msg).catch(console.error);
+        if (title !== c.title) {
+          updateConversationTitle(id, title, updatedAt).catch(console.error);
+        }
+      }
+      return updated;
     }),
   );
 }
@@ -90,7 +144,11 @@ export function updateLastMessage(update: Partial<ChatMessage>) {
     list.map((c) => {
       if (c.id !== id || c.messages.length === 0) return c;
       const msgs = [...c.messages];
-      msgs[msgs.length - 1] = { ...msgs[msgs.length - 1], ...update };
+      const seq = msgs.length - 1;
+      msgs[seq] = { ...msgs[seq], ...update };
+      if (isTauri) {
+        updateMessage(id, seq, update).catch(console.error);
+      }
       return { ...c, messages: msgs, updatedAt: Date.now() };
     }),
   );
