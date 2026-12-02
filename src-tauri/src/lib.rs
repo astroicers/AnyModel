@@ -16,7 +16,8 @@ use models::{ModelEntry, ModelManifest};
 use python_env::PythonEnvStatus;
 use sidecar::SidecarManager;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, State};
 
 fn validate_user_path(path: &str) -> Result<PathBuf, String> {
@@ -48,6 +49,7 @@ fn validate_user_path(path: &str) -> Result<PathBuf, String> {
 struct AppState {
     sidecar: Mutex<SidecarManager>,
     models_dir: Mutex<PathBuf>,
+    download_cancel: Mutex<Option<Arc<AtomicBool>>>,
 }
 
 #[tauri::command]
@@ -314,18 +316,39 @@ async fn download_hf_model(
         state.models_dir.lock().map_err(|e| format!("Lock error: {e}"))?.clone()
     };
 
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut dc = state.download_cancel.lock().map_err(|e| format!("Lock error: {e}"))?;
+        *dc = Some(Arc::clone(&cancel));
+    }
+
     let app_handle = app.clone();
     let fname_for_event = filename.clone();
-    let dest = huggingface::download_gguf(&url, &models_dir, &filename, move |downloaded, total| {
+    let result = huggingface::download_gguf(&url, &models_dir, &filename, Arc::clone(&cancel), move |downloaded, total| {
         let _ = app_handle.emit("download-progress", serde_json::json!({
             "filename": fname_for_event,
             "downloaded": downloaded,
             "total": total,
         }));
     })
-    .await?;
+    .await;
 
+    {
+        let mut dc = state.download_cancel.lock().map_err(|e| format!("Lock error: {e}"))?;
+        *dc = None;
+    }
+
+    let dest = result?;
     Ok(dest.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+fn cancel_download(state: State<AppState>) -> Result<(), String> {
+    let dc = state.download_cancel.lock().map_err(|e| format!("Lock error: {e}"))?;
+    if let Some(cancel) = dc.as_ref() {
+        cancel.store(true, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 // --- Hardware & Engine ---
@@ -1269,6 +1292,7 @@ pub fn run() {
         .manage(AppState {
             sidecar: Mutex::new(SidecarManager::new(7860)),
             models_dir: Mutex::new(models_dir),
+            download_cancel: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![
             detect_gpu,
@@ -1288,6 +1312,7 @@ pub fn run() {
             run_wan_generate,
             search_hf_models,
             download_hf_model,
+            cancel_download,
             detect_hardware,
             recommend_models_for_hardware,
             check_engine,

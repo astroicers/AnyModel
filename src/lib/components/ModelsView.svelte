@@ -252,6 +252,16 @@
     }
   }
 
+  async function cancelDownload(filename: string) {
+    try {
+      await api.cancelDownload();
+    } catch (e) {
+      console.error("Cancel failed:", e);
+    }
+    delete downloading[filename];
+    downloading = { ...downloading };
+  }
+
   function downloadPercent(filename: string): number {
     const d = downloading[filename];
     if (!d || d.total === 0) return 0;
@@ -485,6 +495,7 @@
                           <div class="progress-fill" style="width: {downloadPercent(file.filename)}%"></div>
                         </div>
                         <span class="progress-text">{downloadPercent(file.filename)}%</span>
+                        <button class="btn-sm btn-cancel" onclick={() => cancelDownload(file.filename)}>取消</button>
                       </div>
                     {:else}
                       <button class="btn-sm btn-accent" onclick={() => downloadFromHf(file, result.repo_id)}>
@@ -887,6 +898,22 @@
     white-space: nowrap;
     min-width: 32px;
     text-align: right;
+  }
+
+  .btn-cancel {
+    background: transparent;
+    color: var(--fg-tertiary);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    padding: 2px 8px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  .btn-cancel:hover {
+    color: var(--danger, #ef4444);
+    border-color: var(--danger, #ef4444);
   }
 
   /* Local import */

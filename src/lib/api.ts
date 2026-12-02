@@ -94,6 +94,10 @@ export async function downloadHfModel(url: string, filename: string) {
   return invoke<string>("download_hf_model", { url, filename });
 }
 
+export async function cancelDownload() {
+  return invoke<void>("cancel_download");
+}
+
 // --- Hardware & Engine ---
 
 export interface TensorCoreInfo {

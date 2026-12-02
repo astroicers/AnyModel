@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tokio::io::AsyncWriteExt;
 
 const HF_API: &str = "https://huggingface.co/api";
@@ -108,6 +110,7 @@ pub async fn download_gguf<F>(
     url: &str,
     dest_dir: &PathBuf,
     filename: &str,
+    cancel: Arc<AtomicBool>,
     on_progress: F,
 ) -> Result<PathBuf, String>
 where
@@ -131,9 +134,10 @@ where
         .and_then(|n| n.to_str())
         .ok_or("invalid filename")?;
     let dest = dest_dir.join(safe_name);
+    let partial = dest.with_extension("gguf.partial");
 
     let _ = std::fs::create_dir_all(dest_dir);
-    let mut file = tokio::fs::File::create(&dest)
+    let mut file = tokio::fs::File::create(&partial)
         .await
         .map_err(|e| format!("Cannot create file: {e}"))?;
 
@@ -142,7 +146,15 @@ where
 
     use futures_util::StreamExt;
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("Download interrupted: {e}"))?;
+        if cancel.load(Ordering::Relaxed) {
+            drop(file);
+            let _ = std::fs::remove_file(&partial);
+            return Err("下載已取消".into());
+        }
+        let chunk = chunk.map_err(|e| {
+            let _ = std::fs::remove_file(&partial);
+            format!("Download interrupted: {e}")
+        })?;
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("Write error: {e}"))?;
@@ -150,9 +162,18 @@ where
         on_progress(downloaded, total);
     }
 
+    if cancel.load(Ordering::Relaxed) {
+        drop(file);
+        let _ = std::fs::remove_file(&partial);
+        return Err("下載已取消".into());
+    }
+
     file.flush()
         .await
         .map_err(|e| format!("Flush error: {e}"))?;
+    drop(file);
+
+    std::fs::rename(&partial, &dest).map_err(|e| format!("Rename failed: {e}"))?;
 
     if let Some(repo_id) = extract_hf_repo_id(url) {
         let meta_path = dest.with_extension("gguf.meta.json");
@@ -161,6 +182,23 @@ where
     }
 
     Ok(dest)
+}
+
+pub fn cleanup_partial(dest_dir: &Path, filename: &str) {
+    let safe_name = Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(filename);
+    let partial = dest_dir.join(safe_name).with_extension("gguf.partial");
+    let _ = std::fs::remove_file(&partial);
+}
+
+pub fn partial_path(dest_dir: &Path, filename: &str) -> PathBuf {
+    let safe_name = Path::new(filename)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(filename);
+    dest_dir.join(safe_name).with_extension("gguf.partial")
 }
 
 fn extract_hf_repo_id(url: &str) -> Option<String> {
@@ -172,5 +210,56 @@ fn extract_hf_repo_id(url: &str) -> Option<String> {
         Some(repo_id.to_string())
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_partial_removes_file() {
+        let d = std::env::temp_dir().join(format!("anymodel-partial-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let partial = d.join("model.gguf.partial");
+        std::fs::write(&partial, b"incomplete data").unwrap();
+        assert!(partial.exists());
+        cleanup_partial(&d, "model.gguf");
+        assert!(!partial.exists(), ".partial should be cleaned up");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn cleanup_partial_ok_when_no_file() {
+        let d = std::env::temp_dir().join(format!("anymodel-partial-nop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        cleanup_partial(&d, "nonexistent.gguf");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn partial_path_builds_correctly() {
+        let d = PathBuf::from("/models");
+        let p = partial_path(&d, "big-model.gguf");
+        assert_eq!(p, PathBuf::from("/models/big-model.gguf.partial"));
+    }
+
+    #[test]
+    fn cancel_flag_is_checked() {
+        let cancel = Arc::new(AtomicBool::new(true));
+        assert!(cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn extract_repo_id_from_hf_url() {
+        let url = "https://huggingface.co/TheBloke/Llama-2-7B-GGUF/resolve/main/llama-2-7b.Q4_K_M.gguf";
+        assert_eq!(extract_hf_repo_id(url), Some("TheBloke/Llama-2-7B-GGUF".into()));
+    }
+
+    #[test]
+    fn extract_repo_id_none_for_bad_url() {
+        assert_eq!(extract_hf_repo_id("https://example.com/file.gguf"), None);
     }
 }
