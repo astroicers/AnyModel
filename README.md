@@ -27,11 +27,14 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 - VRAM 自動分層——根據顯卡記憶體自動計算 GPU offload 層數
 
 ### 圖片生成
-- Stable Diffusion XL Turbo / SD 1.5 / SDXL
+- SDXL Turbo（快速）/ SDXL Base 1.0 / SD 1.5（輕量）
+- 多種畫幅預設（512² ~ 1024²）
 - 本地 Python pipeline，不需雲端
 
 ### 影片生成
-- Wan 2.2 文字生影片
+- Wan 2.1 文字生影片（1.3B 輕量版 / 14B 完整版可選）
+- 480p / 720p / 1080p 解析度
+- 自訂時長、步數
 
 ### 音訊處理
 - Demucs 音源分離（人聲/伴奏/鼓/貝斯）
@@ -42,6 +45,8 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 - Python / PowerShell 腳本執行
 - 檔案讀寫操作
 - 工作目錄隔離
+
+> ⚠️ **安全提醒**：Agent 功能允許 LLM 執行任意腳本，目前無沙箱隔離。請僅在信任的環境中使用，並注意 LLM 生成的指令可能造成非預期的系統操作。
 
 ### 硬體與引擎
 - GPU 偵測（NVIDIA CUDA compute capability + Tensor Core 資訊）
@@ -63,6 +68,8 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 - **作業系統**：Windows 10 (1803+) / Windows 11
 - **WebView2**：必要（Windows 11 內建；Windows 10 需手動安裝，App 會引導）
 - **GPU**（選用）：NVIDIA GPU + CUDA 驅動可加速推理；無 GPU 仍可用 CPU 運行
+  - 圖片生成（SDXL Turbo）：≥4 GB VRAM
+  - 影片生成（Wan 1.3B）：≥12 GB VRAM；Wan 14B 需 ≥24 GB
 - **記憶體**：建議 8 GB 以上（運行 7B 模型）；16 GB 以上可運行更大模型
 - **磁碟**：依下載的模型大小而定，建議預留 10 GB 以上
 
