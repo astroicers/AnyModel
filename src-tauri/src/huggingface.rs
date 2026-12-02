@@ -116,19 +116,6 @@ pub async fn download_gguf<F>(
 where
     F: Fn(u64, u64) + Send + 'static,
 {
-    let client = reqwest::Client::new();
-    let resp = client
-        .get(url)
-        .header("User-Agent", "AnyModel/0.1")
-        .send()
-        .await
-        .map_err(|e| format!("Download request failed: {e}"))?;
-
-    if !resp.status().is_success() {
-        return Err(format!("Download failed with status: {}", resp.status()));
-    }
-
-    let total = resp.content_length().unwrap_or(0);
     let safe_name = Path::new(filename)
         .file_name()
         .and_then(|n| n.to_str())
@@ -137,12 +124,49 @@ where
     let partial = dest.with_extension("gguf.partial");
 
     let _ = std::fs::create_dir_all(dest_dir);
-    let mut file = tokio::fs::File::create(&partial)
+
+    let resume_from = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+
+    let client = reqwest::Client::new();
+    let mut req = client.get(url).header("User-Agent", "AnyModel/0.1");
+    if resume_from > 0 {
+        req = req.header("Range", format!("bytes={resume_from}-"));
+    }
+
+    let resp = req
+        .send()
         .await
-        .map_err(|e| format!("Cannot create file: {e}"))?;
+        .map_err(|e| format!("Download request failed: {e}"))?;
+
+    let status = resp.status();
+    if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+        return Err(format!("Download failed with status: {status}"));
+    }
+
+    let resumed = status == reqwest::StatusCode::PARTIAL_CONTENT && resume_from > 0;
+    let content_len = resp.content_length().unwrap_or(0);
+    let total = if resumed { resume_from + content_len } else { content_len };
+    let mut downloaded: u64 = if resumed { resume_from } else { 0 };
+
+    if !resumed && resume_from > 0 {
+        let _ = std::fs::remove_file(&partial);
+    }
+
+    let mut file = if resumed {
+        tokio::fs::OpenOptions::new()
+            .append(true)
+            .open(&partial)
+            .await
+            .map_err(|e| format!("Cannot open partial file: {e}"))?
+    } else {
+        tokio::fs::File::create(&partial)
+            .await
+            .map_err(|e| format!("Cannot create file: {e}"))?
+    };
+
+    on_progress(downloaded, total);
 
     let mut stream = resp.bytes_stream();
-    let mut downloaded: u64 = 0;
 
     use futures_util::StreamExt;
     while let Some(chunk) = stream.next().await {
@@ -151,10 +175,7 @@ where
             let _ = std::fs::remove_file(&partial);
             return Err("下載已取消".into());
         }
-        let chunk = chunk.map_err(|e| {
-            let _ = std::fs::remove_file(&partial);
-            format!("Download interrupted: {e}")
-        })?;
+        let chunk = chunk.map_err(|e| format!("下載中斷（已保留進度，可重新下載續傳）: {e}"))?;
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("Write error: {e}"))?;
@@ -261,5 +282,29 @@ mod tests {
     #[test]
     fn extract_repo_id_none_for_bad_url() {
         assert_eq!(extract_hf_repo_id("https://example.com/file.gguf"), None);
+    }
+
+    #[test]
+    fn partial_file_preserves_resume_offset() {
+        let d = std::env::temp_dir().join(format!("anymodel-resume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let partial = d.join("model.gguf.partial");
+        let data = vec![0u8; 1024 * 100]; // 100KB of "downloaded" data
+        std::fs::write(&partial, &data).unwrap();
+        let resume_from = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(resume_from, 100 * 1024, "should resume from partial file size");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn no_partial_means_fresh_download() {
+        let d = std::env::temp_dir().join(format!("anymodel-fresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let partial = d.join("model.gguf.partial");
+        let resume_from = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(resume_from, 0, "no partial file means start from zero");
+        let _ = std::fs::remove_dir_all(d);
     }
 }
