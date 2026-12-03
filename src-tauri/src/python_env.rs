@@ -285,15 +285,19 @@ const ALLOWED_PACKAGES: &[&str] = &[
     "heretic-llm", "protobuf",
 ];
 
-/// Extra packages the bundled GGUF converter needs (pinned, wheels only).
+// --- GGUF converter helpers (unused after gguf_build removal) ---
+// TODO: remove together with gguf_build.rs when converter cleanup lands.
+#[allow(dead_code)]
 pub const CONVERTER_DEPS: [&str; 2] = ["sentencepiece==0.2.1", "protobuf==4.25.9"];
 
+#[allow(dead_code)]
 fn converter_deps_present() -> bool {
     converter_deps_ready(&site_packages())
 }
 
 /// sha256 of the exact wheels for the bundled Python (cp314, win_amd64), from
 /// PyPI's JSON API. pip refuses anything else.
+#[allow(dead_code)]
 const CONVERTER_WHEEL_HASHES: [&str; 2] = [
     "881b2e44b14fc19feade3cbed314be37de639fc415375cefaa5bc81a4be137fd", // sentencepiece-0.2.1-cp314-cp314-win_amd64.whl
     "3683c05154252206f7cb2d371626514b3708199d9bcf683b503dabf3a2e38e06", // protobuf-4.25.9-cp310-abi3-win_amd64.whl
@@ -302,6 +306,7 @@ const CONVERTER_WHEEL_HASHES: [&str; 2] = [
 /// Ready only when exactly the pinned version of each package is installed
 /// and every file pip recorded for it is present with its recorded size, so a
 /// different version or an interrupted install triggers a reinstall.
+#[allow(dead_code)]
 fn converter_deps_ready(sp: &Path) -> bool {
     CONVERTER_DEPS.iter().all(|spec| {
         let Some((name, version)) = spec.split_once("==") else { return false };
@@ -318,6 +323,7 @@ fn converter_deps_ready(sp: &Path) -> bool {
     })
 }
 
+#[allow(dead_code)]
 fn record_complete(sp: &Path, record: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(record) else { return false };
     let mut files = 0;
@@ -338,6 +344,7 @@ fn record_complete(sp: &Path, record: &Path) -> bool {
 }
 
 /// pip arguments for installing CONVERTER_DEPS from the hashed `requirements` file.
+#[allow(dead_code)]
 fn converter_install_args(requirements: &Path, cache_dir: &Path) -> Vec<std::ffi::OsString> {
     let mut args = pip_install_args("", cache_dir);
     args.pop();
@@ -348,6 +355,7 @@ fn converter_install_args(requirements: &Path, cache_dir: &Path) -> Vec<std::ffi
     args
 }
 
+#[allow(dead_code)]
 fn converter_requirements() -> String {
     CONVERTER_DEPS
         .iter()
@@ -358,6 +366,7 @@ fn converter_requirements() -> String {
 
 /// Installs CONVERTER_DEPS if missing. Wheels only, so a missing binary for
 /// this Python fails here instead of half-building from source.
+#[allow(dead_code)]
 pub async fn ensure_converter_deps() -> Result<(), String> {
     if converter_deps_present() {
         return Ok(());
