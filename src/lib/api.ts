@@ -166,9 +166,6 @@ export async function calculateGpuLayers(modelSize: number) {
   return invoke<number>("calculate_gpu_layers", { modelSize });
 }
 
-export async function generateLanToken() {
-  return invoke<string>("generate_lan_token");
-}
 
 // --- Data paths ---
 
@@ -187,9 +184,6 @@ export async function setDataRoot(path: string) {
   return invoke<string>("set_data_root", { path });
 }
 
-export async function getLocalIp() {
-  return invoke<string>("get_local_ip");
-}
 
 // --- OS prerequisites ---
 
@@ -206,19 +200,6 @@ export async function checkPrerequisites() {
 
 export async function openPrereqLink(id: string) {
   return invoke<void>("open_prereq_link", { id });
-}
-
-// --- Model Ablation (heretic) ---
-
-export interface AblationResult {
-  output_dir: string;
-  gguf_path: string | null;
-  convert_error: string | null;
-}
-
-/** The backend decides the output folder (inside the models folder). */
-export async function ablateModel(modelPath: string, rank?: number) {
-  return invoke<AblationResult>("ablate_model", { modelPath, rank: rank ?? null });
 }
 
 // --- Image Generation ---

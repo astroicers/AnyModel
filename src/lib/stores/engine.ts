@@ -1,5 +1,4 @@
 import { writable, derived, get } from "svelte/store";
-import { persistedWritable } from "./persist";
 import type { EngineStatus } from "../types/model";
 
 export const engineStatus = writable<EngineStatus>({
@@ -35,7 +34,3 @@ export function watchEngine(intervalMs = 3000) {
   }, intervalMs);
 }
 
-export const lanMode = persistedWritable("anymodel:lanMode", false);
-export const lanToken = persistedWritable("anymodel:lanToken", "");
-export const lanLocalIp = persistedWritable("anymodel:lanLocalIp", "127.0.0.1");
-export const thinkingMode = persistedWritable("anymodel:thinkingMode", false);
