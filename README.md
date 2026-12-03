@@ -18,12 +18,10 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 - 串流生成，即時顯示 token/s
 - 程式碼高亮 + 一鍵複製
 - DRY（Don't Repeat Yourself）取樣防止重複輸出
-- Thinking mode 支援
 
 ### 模型管理
 - 本地匯入 GGUF 模型
 - HuggingFace 搜尋與一鍵下載
-- 自動 GGUF 轉檔（safetensors/PyTorch → GGUF）
 - VRAM 自動分層——根據顯卡記憶體自動計算 GPU offload 層數
 
 ### 圖片生成
@@ -31,7 +29,7 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 - 多種畫幅預設（512² ~ 1024²）
 - 本地 Python pipeline，不需雲端
 
-### 影片生成
+### 影片生成（實驗性）
 - Wan 2.1 文字生影片（1.3B 輕量版 / 14B 完整版可選）
 - 480p / 720p / 1080p 解析度
 - 自訂時長、步數
@@ -40,7 +38,7 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 - Demucs 音源分離（人聲/伴奏/鼓/貝斯）
 - Whisper 語音辨識
 
-### Agent
+### Agent（實驗性）
 - LLM 自動規劃與執行
 - Python / PowerShell 腳本執行
 - 檔案讀寫操作
@@ -56,11 +54,9 @@ AnyModel 讓你在自己的電腦上運行大型語言模型、圖片生成、�
 - 引擎參數設定（port / GPU layers / context length / threads）
 
 ### 其他
-- LAN 模式——同網路的其他裝置透過 Bearer Token 連入使用
 - 前置檢查（WebView2 / VC++ / CUDA Runtime）
 - 可攜資料根——所有資料存在 App 目錄內
 - Windows Job Object 綁定引擎生命週期，App 關閉引擎自動停止
-- PWA 支援
 - 深色 / 淺色 / 跟隨系統主題
 
 ## 系統需求
@@ -128,7 +124,6 @@ anymodel/
 │       ├── hardware.rs     # 硬體偵測與模型推薦
 │       ├── gpu.rs          # GPU / CUDA 偵測
 │       ├── huggingface.rs  # HuggingFace API
-│       ├── gguf_build.rs   # GGUF 轉檔
 │       ├── python_env.rs   # Python 環境管理
 │       ├── engine_installer.rs  # 引擎自動安裝
 │       ├── config.rs       # 可攜設定
@@ -147,7 +142,6 @@ anymodel/
 - **路徑白名單驗證**——模型目錄限制在 C–F 磁碟，排除系統目錄
 - **刪除前驗證**——模型刪除前用 `canonicalize` 確認檔案在模型目錄內
 - **引擎生命週期綁定**——Windows Job Object 確保 App 關閉時引擎一同停止
-- **LAN 存取需 Token**——區域網路模式啟用時，所有請求須帶 Bearer Token
 - **CSP 限制**——只允許連接 localhost
 
 ## 授權

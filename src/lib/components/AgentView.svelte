@@ -170,6 +170,7 @@ Reply ONLY with the JSON array, no markdown fences.`;
 <div class="agent-page">
   <header class="page-header">
     <h2>本地 Agent</h2>
+    <span class="experimental-badge">實驗性</span>
     <span class="header-hint">指定工作目錄，讓 AI 自動規劃並執行任務</span>
   </header>
 
@@ -323,6 +324,15 @@ Reply ONLY with the JSON array, no markdown fences.`;
     display: flex; align-items: baseline; gap: 12px;
   }
   .page-header h2 { font-size: 18px; font-weight: 600; }
+
+  .experimental-badge {
+    font-size: 11px;
+    padding: 3px 8px;
+    background: rgba(245, 158, 11, 0.1);
+    color: #f59e0b;
+    border-radius: 100px;
+    font-weight: 500;
+  }
   .header-hint { font-size: 12px; color: var(--fg-tertiary); }
 
   .agent-layout { flex: 1; display: flex; overflow: hidden; }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
-  import { engineStatus, lanMode, lanToken, lanLocalIp } from "../stores/engine";
+  import { engineStatus } from "../stores/engine";
   import { gpuStore, recommendationsStore, systemHardwareStore, hardwareLoading } from "../stores/hardware";
   import {
     savedPort, savedGpuLayers, savedContextLength,
@@ -35,12 +35,9 @@
 
   const isTauri = typeof window !== "undefined" && !!(window as any).__TAURI_INTERNALS__;
 
-  let tokenCopied = $state(false);
-
   const sections = [
     { id: "hardware", label: "硬體資訊" },
     { id: "engine", label: "推理引擎" },
-    { id: "lan", label: "區域網路" },
     { id: "storage", label: "儲存路徑" },
     { id: "appearance", label: "外觀" },
     { id: "about", label: "關於" },
@@ -296,61 +293,6 @@
             <!-- Keep the outcome visible, including why an install was refused. -->
             <div class="install-progress">
               <span class="install-msg">{installMsg}</span>
-            </div>
-          {/if}
-        </section>
-      {:else if activeSection === "lan"}
-        <section class="settings-section">
-          <h3>區域網路存取</h3>
-          <p class="section-desc">允許同一網路上的其他裝置（手機、筆電）存取本機 AI 服務</p>
-
-          <div class="setting-row">
-            <div class="setting-info">
-              <span class="setting-label">啟用 LAN 存取</span>
-              <span class="setting-hint">開啟後引擎將監聽 0.0.0.0，接受區域網路連線（需重新啟動引擎）</span>
-            </div>
-            <button
-              class="toggle-btn"
-              class:on={$lanMode}
-              onclick={async () => {
-                const next = !$lanMode;
-                lanMode.set(next);
-                if (next) {
-                  const token = await api.generateLanToken();
-                  lanToken.set(token);
-                  const ip = await api.getLocalIp();
-                  lanLocalIp.set(ip);
-                } else {
-                  lanToken.set("");
-                }
-              }}
-            >
-              <span class="toggle-knob"></span>
-            </button>
-          </div>
-
-          {#if $lanMode}
-            <div class="lan-info-card">
-              <div class="lan-row">
-                <span class="lan-label">連線網址</span>
-                <code class="lan-value">http://{$lanLocalIp}:{llamaPort}/v1</code>
-              </div>
-              <div class="lan-row">
-                <span class="lan-label">Bearer Token</span>
-                <div class="lan-token-row">
-                  <code class="lan-value token">{$lanToken}</code>
-                  <button class="copy-token-btn" onclick={() => {
-                    navigator.clipboard.writeText($lanToken).catch(() => {});
-                    tokenCopied = true;
-                    setTimeout(() => { tokenCopied = false; }, 2000);
-                  }}>
-                    {tokenCopied ? "已複製" : "複製"}
-                  </button>
-                </div>
-              </div>
-              <div class="lan-warning">
-                所有連入的請求必須在 Header 帶上 <code>Authorization: Bearer {$lanToken}</code> 才會被接受。
-              </div>
             </div>
           {/if}
         </section>
@@ -936,109 +878,4 @@
     color: var(--fg-tertiary);
   }
 
-  .toggle-btn {
-    width: 44px;
-    height: 24px;
-    border-radius: 12px;
-    background: var(--bg-surface-hover);
-    position: relative;
-    transition: background var(--transition);
-    flex-shrink: 0;
-  }
-
-  .toggle-btn.on {
-    background: var(--accent);
-  }
-
-  .toggle-knob {
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background: white;
-    transition: transform var(--transition);
-    box-shadow: 0 1px 3px rgba(0,0,0,0.2);
-  }
-
-  .toggle-btn.on .toggle-knob {
-    transform: translateX(20px);
-  }
-
-  .lan-info-card {
-    padding: 16px;
-    background: var(--bg-surface);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius);
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-  }
-
-  .lan-row {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-
-  .lan-label {
-    font-size: 11px;
-    font-weight: 600;
-    color: var(--fg-tertiary);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-  }
-
-  .lan-value {
-    font-size: 13px;
-    font-family: "JetBrains Mono", monospace;
-    color: var(--fg);
-    padding: 6px 10px;
-    background: var(--bg);
-    border-radius: var(--radius-sm);
-    border: 1px solid var(--border-subtle);
-  }
-
-  .lan-value.token {
-    word-break: break-all;
-  }
-
-  .lan-token-row {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-  }
-
-  .copy-token-btn {
-    padding: 6px 14px;
-    font-size: 12px;
-    font-weight: 500;
-    border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: white;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-
-  .copy-token-btn:hover {
-    background: var(--accent-hover);
-  }
-
-  .lan-warning {
-    font-size: 12px;
-    color: var(--fg-tertiary);
-    line-height: 1.5;
-    padding: 10px 12px;
-    background: var(--accent-subtle);
-    border-radius: var(--radius-sm);
-  }
-
-  .lan-warning code {
-    font-size: 11px;
-    padding: 1px 4px;
-    background: var(--bg-surface-hover);
-    border-radius: 3px;
-    font-family: "JetBrains Mono", monospace;
-  }
 </style>

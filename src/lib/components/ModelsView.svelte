@@ -1,11 +1,10 @@
 <script lang="ts">
   import { models, downloadedModels, activeModelId, formatBytes } from "../stores/models";
-  import { engineStatus, engineFailure, lanMode, lanToken, runningModelId } from "../stores/engine";
+  import { engineStatus, engineFailure, runningModelId } from "../stores/engine";
   import { gpuStore, recommendationsStore, hardwareLoading } from "../stores/hardware";
   import { savedPort, savedGpuLayers, savedContextLength, savedThreads } from "../stores/settings";
   import { open } from "@tauri-apps/plugin-dialog";
   import { listen } from "@tauri-apps/api/event";
-  import { ablation, ablationRunning, openAblationPanel, closeAblationPanel, startAblation as runAblation } from "../stores/ablation";
   import * as api from "../api";
   import Icon from "./Icon.svelte";
   import type { ModelInfo } from "../types/model";
@@ -97,12 +96,10 @@
         const gpuLayers = layers <= 0
           ? await api.calculateGpuLayers(model.size)
           : layers;
-        const host = $lanMode ? "0.0.0.0" : undefined;
-        const apiKey = $lanMode ? $lanToken : undefined;
         const contextLength = $savedContextLength || 8192;
         const threads = $savedThreads || undefined;
         engineFailure.set("");
-        await api.startEngine(model.path, gpuLayers, port, host, apiKey, contextLength, threads);
+        await api.startEngine(model.path, gpuLayers, port, undefined, undefined, contextLength, threads);
         engineStatus.set({ running: true, model: model.name, port, gpuLayers });
         runningModelId.set(model.id);
       } catch (e: any) {
@@ -131,9 +128,6 @@
   let engineLoadingProgress = $state<number | null>(null);
   let deleteConfirm = $state<string | null>(null);
 
-  // Ablation (heretic)
-  let ablationHfId = $state("");
-
   async function deleteModel(model: ModelInfo) {
     if (deleteConfirm !== model.id) {
       deleteConfirm = model.id;
@@ -150,18 +144,6 @@
       console.error("Delete failed:", e);
       deleteConfirm = null;
     }
-  }
-
-  function showAblationPanel(model: ModelInfo) {
-    if (!model.path) return;
-    ablationHfId = model.hfRepoId ?? "";
-    openAblationPanel(model.path);
-  }
-
-  function startAblation() {
-    const hfId = ablationHfId.trim();
-    if (!hfId) return;
-    runAblation(hfId, refreshModels);
   }
 
   async function pickLocalFile() {
@@ -372,7 +354,7 @@
       {:else}
         {#if engineError || $engineFailure}
           <div class="engine-error">
-            <span class="ablation-icon" style="color: #ef9a9a;">⚠</span>
+            <span class="error-icon">⚠</span>
             <span class="engine-error-text">{engineError || $engineFailure}</span>
             <button class="dismiss-btn" onclick={() => { engineError = ""; engineFailure.set(""); }}>✕</button>
           </div>
@@ -414,62 +396,12 @@
                   </button>
                 {/if}
                 {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
-                  <button class="btn-sm btn-ablate" disabled={$ablationRunning} onclick={(e) => { e.stopPropagation(); showAblationPanel(model); }}>
-                    解除限制
-                  </button>
-                {/if}
-                {#if model.downloaded && !($runningModelId === model.id && $engineStatus.running)}
                   <button class="btn-sm btn-delete" onclick={(e) => { e.stopPropagation(); deleteModel(model); }}>
                     {deleteConfirm === model.id ? "確認刪除？" : "刪除"}
                   </button>
                 {/if}
               </div>
 
-              {#if $ablation.targetPath && $ablation.targetPath === model.path}
-                <div class="ablation-inline" onclick={(e) => e.stopPropagation()}>
-                  <div class="ablation-header">
-                    <strong>解除限制（Ablation）</strong>
-                    <button class="ablation-close" disabled={$ablationRunning} onclick={(e) => { e.stopPropagation(); closeAblationPanel(); }}>✕</button>
-                  </div>
-                  <p class="ablation-desc">使用 heretic 移除 HuggingFace 模型的內建審查限制</p>
-
-                  {#if $ablation.status === "idle"}
-                    <div class="ablation-input-row">
-                      <input
-                        type="text"
-                        class="ablation-hf-input"
-                        placeholder="HuggingFace 模型 ID，如 openlm-research/open_llama_3b_v2"
-                        bind:value={ablationHfId}
-                        onkeydown={(e: KeyboardEvent) => { if (e.key === "Enter") startAblation(); }}
-                      />
-                      <button class="btn-sm btn-accent" disabled={!ablationHfId.trim()} onclick={() => startAblation()}>
-                        開始
-                      </button>
-                    </div>
-                    <p class="ablation-hint">需要原始 HuggingFace 模型 ID（非 GGUF），heretic 會下載並解除審查限制</p>
-                  {:else if $ablation.status === "done"}
-                    <div class="ablation-result success">
-                      <span class="ablation-icon">✓</span>
-                      <span>{$ablation.message}</span>
-                    </div>
-                  {:else if $ablation.status === "warning"}
-                    <div class="ablation-result warning">
-                      <span class="ablation-icon">⚠</span>
-                      <span class="ablation-text">{$ablation.message}</span>
-                    </div>
-                  {:else if $ablation.status === "error"}
-                    <div class="ablation-result error">
-                      <span class="ablation-icon">✕</span>
-                      <span class="ablation-text">{$ablation.error}</span>
-                    </div>
-                  {:else}
-                    <div class="ablation-progress">
-                      <div class="ablation-spinner"></div>
-                      <span>{$ablation.message || "處理中..."}</span>
-                    </div>
-                  {/if}
-                </div>
-              {/if}
             </div>
           {/each}
         </div>
@@ -1243,129 +1175,4 @@
     to { transform: rotate(360deg); }
   }
 
-  /* Ablation button */
-  .btn-ablate {
-    background: rgba(171, 71, 188, 0.15);
-    color: #ce93d8;
-    border: 1px solid rgba(171, 71, 188, 0.3);
-  }
-  .btn-ablate:hover {
-    background: rgba(171, 71, 188, 0.25);
-  }
-
-  /* Inline ablation panel */
-  .ablation-inline {
-    margin-top: 8px;
-    padding: 12px 16px;
-    background: rgba(206, 147, 216, 0.08);
-    border: 1px solid rgba(206, 147, 216, 0.25);
-    border-radius: 8px;
-  }
-
-  .ablation-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    margin-bottom: 6px;
-    color: #ce93d8;
-    font-size: 14px;
-  }
-
-  .ablation-close {
-    background: none;
-    border: none;
-    color: var(--fg-secondary);
-    cursor: pointer;
-    font-size: 18px;
-    padding: 8px 12px;
-    border-radius: 4px;
-    line-height: 1;
-  }
-
-  .ablation-close:hover {
-    background: rgba(255, 255, 255, 0.1);
-  }
-
-  .ablation-desc {
-    font-size: 12px;
-    color: var(--fg-secondary);
-    margin: 0 0 8px 0;
-  }
-
-  .ablation-input-row {
-    display: flex;
-    gap: 8px;
-    margin-bottom: 6px;
-  }
-
-  .ablation-hf-input {
-    flex: 1;
-    padding: 6px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--border, #333);
-    background: var(--bg-card, #1e1e1e);
-    color: var(--fg, #eee);
-    font-size: 13px;
-    outline: none;
-  }
-
-  .ablation-hf-input:focus {
-    border-color: #ce93d8;
-  }
-
-  .ablation-hint {
-    font-size: 11px;
-    color: var(--fg-secondary);
-    margin: 0;
-    opacity: 0.7;
-  }
-
-  .ablation-progress {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 12px 0;
-    color: var(--fg-secondary);
-    font-size: 14px;
-  }
-
-  .ablation-spinner {
-    width: 24px;
-    height: 24px;
-    border: 3px solid var(--border, #333);
-    border-top-color: #ce93d8;
-    border-radius: 50%;
-    animation: rec-spin 0.8s linear infinite;
-    flex-shrink: 0;
-  }
-
-  .ablation-result {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 14px;
-    border-radius: 8px;
-    font-size: 14px;
-  }
-
-  .ablation-result.success {
-    background: rgba(76, 175, 80, 0.12);
-    color: #81c784;
-  }
-
-  .ablation-result.error {
-    background: rgba(244, 67, 54, 0.12);
-    color: #ef9a9a;
-  }
-
-  .ablation-result.warning {
-    background: rgba(245, 158, 11, 0.12);
-    color: #fbbf24;
-  }
-
-  .ablation-text {
-    min-width: 0;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
 </style>

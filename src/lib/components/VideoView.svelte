@@ -91,7 +91,7 @@
 <div class="video-page">
   <header class="page-header">
     <h2>影片生成</h2>
-    <span class="pipeline-badge">Wan Model</span>
+    <span class="pipeline-badge experimental">實驗性</span>
   </header>
 
   {#if $pythonLoading}
@@ -291,6 +291,11 @@
     color: var(--accent);
     border-radius: 100px;
     font-weight: 500;
+  }
+
+  .pipeline-badge.experimental {
+    background: rgba(245, 158, 11, 0.1);
+    color: #f59e0b;
   }
 
   .video-layout {
